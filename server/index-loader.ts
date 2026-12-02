@@ -1,0 +1,99 @@
+/// <reference types="node" />
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { GraphEdge, SessionGroup, TimelineCursor, TurnCard } from "../shared/models.js";
+import { projectTimeline } from "./projector.js";
+import { emptyL1MetaStore, readPreviewIndex, writePreviewIndex } from "./storage.js";
+import type { L1MetaStore } from "./storage.js";
+
+type Context = PluginHandlerContext;
+type Agent = Awaited<ReturnType<Context["paseo"]["agents"]["list"]>>["entries"][number]["agent"];
+type Options = Parameters<ReturnType<Context["paseo"]["agents"]["ref"]>["timeline"]["refetch"]>[0];
+type Page = Awaited<ReturnType<ReturnType<Context["paseo"]["agents"]["ref"]>["timeline"]["refetch"]>>;
+export interface ReadDeps { baseDir?: string; signal?: AbortSignal; l1?: L1MetaStore }
+function check(signal?: AbortSignal) { if (signal?.aborted) { const e = new Error("Operation aborted"); e.name = "AbortError"; throw e; } }
+function unsupported(error: unknown): boolean {
+  const s = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  return /whole.?turn/i.test(s) && /unsupported|unknown|unexpected|unrecognized|invalid|not supported/i.test(s);
+}
+export async function fetchPage(ctx: Context, agentId: string, options: NonNullable<Options>, signal?: AbortSignal): Promise<Page> {
+  check(signal);
+  const timeline = ctx.paseo.agents.ref(agentId).timeline;
+  let page: Page;
+  try {
+    page = await timeline.refetch({ ...options, wholeTurns: true });
+    if (page.error && unsupported(page.error)) page = await timeline.refetch(options);
+  } catch (err) {
+    check(signal);
+    if (!unsupported(err)) throw err;
+    page = await timeline.refetch(options);
+  }
+  check(signal);
+  return page;
+}
+async function listAgents(ctx: Context, includeArchived: boolean, signal?: AbortSignal): Promise<Agent[]> {
+  const agents: Agent[] = []; let cursor: string | undefined;
+  const seen = new Set<string>();
+  do {
+    check(signal);
+    const page = await ctx.paseo.agents.list({ filter: { includeArchived, includeBackground: true }, page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+    check(signal); agents.push(...page.entries.map(e => e.agent));
+    cursor = page.pageInfo.nextCursor ?? undefined;
+    if (cursor && seen.has(cursor)) throw new Error("Agent list cursor repeated");
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return agents;
+}
+function parentOf(agent: Agent): string | null {
+  const value = (agent as unknown as { parent?: unknown }).parent;
+  if (typeof value === "string" && value) return value;
+  if (value && typeof value === "object") {
+    const p = value as { agentId?: unknown; id?: unknown };
+    if (typeof p.agentId === "string" && p.agentId) return p.agentId;
+    if (typeof p.id === "string" && p.id) return p.id;
+  }
+  return null;
+}
+function unavailable(): Error & { code: string } { return Object.assign(new Error("HISTORY_UNAVAILABLE: 源历史不可用或游标已失效"), { code: "HISTORY_UNAVAILABLE" }); }
+export async function getWorkspaceGraph(input: { workspaceId: string; includeArchived?: boolean; priorityAgentId?: string }, ctx: Context, deps: ReadDeps = {}) {
+  const hostId = (await ctx.paseo.hosts.list()).self.serverId;
+  check(deps.signal);
+  const agents = (await listAgents(ctx, !!input.includeArchived, deps.signal)).filter(a => a.workspaceId === input.workspaceId && (input.includeArchived || !a.archivedAt));
+  agents.sort((a, b) => Number(b.id === input.priorityAgentId) - Number(a.id === input.priorityAgentId) || b.updatedAt.localeCompare(a.updatedAt));
+  const [index, meta] = await Promise.all([readPreviewIndex(hostId, input.workspaceId, deps.baseDir), (deps.l1 ?? emptyL1MetaStore).read(hostId, input.workspaceId)]);
+  const old = new Map((index?.cards ?? []).map(c => [c.cardId, c]));
+  const results: Array<{ session: SessionGroup; cards: TurnCard[]; edges: GraphEdge[] }> = new Array(agents.length);
+  let next = 0;
+  async function worker() {
+    while (true) {
+      check(deps.signal); const i = next++; if (i >= agents.length) return;
+      const agent = agents[i];
+      const page = await fetchPage(ctx, agent.id, { direction: "tail", limit: 20, projection: "projected" }, deps.signal);
+      if (page.error || page.gap || page.staleCursor) throw unavailable();
+      const parent = parentOf(agent);
+      const model = agent.runtimeInfo?.model ?? agent.model ?? null;
+      const projection = projectTimeline({ agentId: agent.id, epoch: page.epoch, entries: page.entries, hasOlder: page.hasOlder, isLatestTurn: true, sessionCurrentModelId: model, existingCards: old, activeTurnId: agent.activeTurn?.turnId });
+      results[i] = { ...projection, session: { agentId: agent.id, title: agent.title ?? "", providerId: agent.provider, currentModelId: model, lifecycleStatus: agent.status, isArchived: !!agent.archivedAt, hasUnknownParent: !!parent && !meta.branchEdges.some(e => e.kind === "branch" && e.toAgentId === agent.id), hostParentAgentId: parent, hasOlderHistory: page.hasOlder, olderCursor: page.hasOlder ? page.startCursor : null } };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, agents.length) }, () => worker())); check(deps.signal);
+  const cards = results.flatMap(r => r.cards);
+  const edges = [...results.flatMap(r => r.edges), ...meta.branchEdges];
+  for (const { session } of results) if (session.hasUnknownParent && session.hostParentAgentId) edges.push({ edgeId: `parent:${session.hostParentAgentId}->${session.agentId}`, kind: "session_parent_unknown_turn", fromAgentId: session.hostParentAgentId, toAgentId: session.agentId, evidenceSource: "host_parent" });
+  const combined = new Map(old); for (const card of cards) combined.set(card.cardId, card);
+  try { await writePreviewIndex(hostId, input.workspaceId, { schemaVersion: 1, cards: [...combined.values()] }, deps.baseDir); } catch { console.warn("ThreadMap preview index write failed"); }
+  return { hostId, workspaceId: input.workspaceId, schemaVersion: 1, metaRevision: meta.metaRevision, metaHealth: meta.metaHealth, sessions: results.map(r => r.session), cards, edges, layout: meta.layout, camera: meta.camera, indexingProgress: { completed: agents.length, total: agents.length, status: "completed" as const } };
+}
+export async function loadOlderTurns(input: { workspaceId: string; agentId: string; cursor: TimelineCursor; limit: number }, ctx: Context, deps: ReadDeps = {}) {
+  const agents = await listAgents(ctx, true, deps.signal);
+  if (!agents.some(a => a.id === input.agentId && a.workspaceId === input.workspaceId)) throw unavailable();
+  let page: Page;
+  try { page = await fetchPage(ctx, input.agentId, { direction: "before", cursor: input.cursor, limit: input.limit, projection: "projected" }, deps.signal); } catch (err) { check(deps.signal); throw unavailable(); }
+  if (page.error || page.staleCursor || page.gap || page.epoch !== input.cursor.epoch) throw unavailable();
+  const hostId = (await ctx.paseo.hosts.list()).self.serverId;
+  const index = await readPreviewIndex(hostId, input.workspaceId, deps.baseDir);
+  const existing = new Map((index?.cards ?? []).map(c => [c.cardId, c]));
+  const result = projectTimeline({ agentId: input.agentId, epoch: page.epoch, entries: page.entries, hasOlder: page.hasOlder, isLatestTurn: false, sessionCurrentModelId: null, existingCards: existing });
+  for (const card of result.cards) existing.set(card.cardId, card);
+  try { await writePreviewIndex(hostId, input.workspaceId, { schemaVersion: 1, cards: [...existing.values()] }, deps.baseDir); } catch { console.warn("ThreadMap preview index write failed"); }
+  return { ...result, nextCursor: page.hasOlder ? page.startCursor : null, hasOlder: page.hasOlder, retirements: [] as string[] };
+}

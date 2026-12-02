@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { projectTimeline } from '../server/projector.ts';
+import { TurnCardSchema, GraphEdgeSchema } from '../shared/models.ts';
+
+const e = (seq, type, fields = {}, turnId) => ({seqStart: seq, seqEnd: seq, ...(turnId ? {turnId} : {}), item: {type, ...fields}});
+const run = (entries, options = {}) => {
+  const out = projectTimeline({agentId:'agent', epoch:"2", entries, isLatestTurn:true, sessionCurrentModelId:'model-a', ...options});
+  for (const card of out.cards) TurnCardSchema.parse(card);
+  for (const edge of out.edges) GraphEdgeSchema.parse(edge);
+  return out;
+};
+
+test('ordered turns, stable anchors, text fragments and sequential edges', () => {
+  const entries = [e(1,'user_message',{text:'first'},'t1'), e(2,'assistant_message',{text:'part one'},'t1'), e(3,'assistant_message',{text:'part two'},'t1'), e(4,'user_message',{text:'second'}), e(5,'assistant_message',{text:'answer'}), e(6,'user_message',{text:'third'})];
+  const {cards, edges} = run(entries);
+  assert.deepEqual(cards.map(c => c.cardId), ['agent:2:tid:t1','agent:2:seq:4','agent:2:seq:6']);
+  assert.equal(cards[0].assistantPreview, 'part one part two');
+  assert.equal(cards[0].anchorKind, 'provider_turn_id');
+  assert.equal(cards[1].providerTurnId, null);
+  assert.equal(cards[1].anchorKind, 'entry_seq_start');
+  assert.deepEqual(edges.map(x => x.edgeId), [`seq:${cards[0].cardId}->${cards[1].cardId}`, `seq:${cards[1].cardId}->${cards[2].cardId}`]);
+  assert.ok(edges.every(x => x.kind === 'sequential' && x.evidenceSource === 'timeline_sequence'));
+  assert.equal(run(entries.slice(0, 5)).cards[0].cardId, cards[0].cardId);
+});
+
+test('models are pinned for existing cards, including unknown, with explicit turn model taking precedence', () => {
+  const first = run([e(1,'user_message',{text:'a'},'1')]).cards[0];
+  const second = run([e(2,'user_message',{text:'b'},'2')], {sessionCurrentModelId:'model-b'}).cards[0];
+  const unknown = run([e(3,'user_message',{text:'c'},'3')], {sessionCurrentModelId:null}).cards[0];
+  const entries = [e(1,'user_message',{text:'a'},'1'),e(2,'user_message',{text:'b'},'2'),e(3,'user_message',{text:'c'},'3'),e(4,'user_message',{text:'d'},'4')];
+  const existingCards = new Map([first,second,unknown].map(c => [c.cardId,c]));
+  const cards = run(entries,{existingCards,sessionCurrentModelId:'model-c'}).cards;
+  assert.deepEqual(cards.map(c => [c.modelId,c.modelScope]), [['model-a','session_current'],['model-b','session_current'],[null,'unknown'],['model-c','session_current']]);
+  const turnModel = run([{...entries[0],model:'actual'}],{existingCards}).cards[0];
+  assert.deepEqual([turnModel.modelId,turnModel.modelScope],['actual','turn']);
+  assert.equal(run(entries,{isLatestTurn:false}).cards.at(-1).modelScope,'unknown');
+});
+
+test('tools deduplicate by callId using latest status, anonymous calls count separately', () => {
+  const entries = [e(1,'user_message',{},'1'),e(2,'tool_call',{callId:'x',status:'running'},'1'),e(3,'tool_call',{callId:'x',status:'completed'},'1'),e(4,'tool_call',{callId:'y',status:'failed'},'1'),e(5,'tool_call',{status:'completed'},'1'),e(6,'tool_call',{status:'running'},'1')];
+  const first = run(entries,{hasOlder:true}).cards[0];
+  assert.equal(first.toolCallCount,4); assert.equal(first.toolStatus,'running'); assert.equal(first.turnStatus,'streaming'); assert.equal(first.toolCountPartial,true);
+  assert.equal(run(entries.slice(0,-1)).cards[0].toolStatus,'failed');
+  assert.equal(run(entries.slice(0,3)).cards[0].toolStatus,'idle');
+  assert.equal(run(entries).cards[0].toolCountPartial,false);
+  assert.equal(run([e(1,'user_message',{},'1')],{activeTurnId:'1'}).cards[0].turnStatus,'streaming');
+});
+
+test('Unicode safe bounded previews and markdown cleanup', () => {
+  const text = '## 标题\n```js\n' + '🚀👨‍👩‍👧‍👦中文'.repeat(400) + '\n```';
+  const card = run([e(1,'user_message',{text},'1'),e(2,'assistant_message',{text},'1')]).cards[0];
+  for (const s of [card.userPreview,card.assistantPreview]) { assert.equal(s.isWellFormed(),true); assert.equal(s.includes('\uFFFD'),false); assert.ok(s.startsWith('标题')); assert.ok(!s.includes('```')); }
+  assert.ok(Array.from(card.userPreview).length <= 240); assert.ok(Array.from(card.assistantPreview).length <= 320);
+  assert.ok(Buffer.byteLength(card.userPreview + card.assistantPreview) <= 2048);
+});
+
+test('orphan, error, rich content and explicit lifecycle turns remain visible', () => {
+  const entries = [e(1,'plugin',{},'p'),e(2,'user_message',{text:'',images:[{}]},'i'),e(3,'error',{},'err'),e(4,'assistant_message',{text:'partial'},'f'),e(5,'error',{},'f'),e(6,'todo',{},'c'),e(7,'compaction',{},'d')];
+  const turnStatuses = new Map([['agent:2:tid:f','failed'],['agent:2:tid:c','canceled'],['agent:2:tid:d','interrupted']]);
+  const cards = run(entries,{turnStatuses}).cards;
+  assert.deepEqual(cards.map(c => c.turnStatus),['completed','completed','failed','failed','canceled','interrupted']);
+  assert.deepEqual(cards.map(c => c.hasRichContent),[true,true,false,false,true,true]);
+  assert.equal(cards[0].sourceKind,'uncertain'); assert.equal(cards[1].sourceKind,'user');
+  const orphan = run([e(1,'plugin'),e(2,'user_message',{text:'真实问题'}),e(3,'assistant_message',{text:'ok'})]).cards;
+  assert.equal(orphan.length,2); assert.equal(orphan[0].cardId,'agent:2:seq:1'); assert.equal(orphan[1].cardId,'agent:2:seq:2');
+});

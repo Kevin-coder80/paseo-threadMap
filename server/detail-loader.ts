@@ -1,0 +1,77 @@
+/// <reference types="node" />
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { RichBlockSummary, ToolDetailItem } from "../shared/models.js";
+import { fetchPage } from "./index-loader.js";
+
+type Input = { workspaceId: string; agentId: string; cardId: string; epoch: string; seqStart: number; seqEnd: number };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; isPartial: boolean; unavailableReason?: string };
+export class DetailCache {
+  private entries = new Map<string, { workspaceId: string; value: Detail; size: number }>();
+  private bytes = 0;
+  private readonly maxBytes: number;
+  private readonly maxEntries: number;
+  constructor(maxBytes = 16 * 1024 * 1024, maxEntries = 128) { this.maxBytes = maxBytes; this.maxEntries = maxEntries; }
+  get(key: string): Detail | undefined { const hit = this.entries.get(key); if (!hit) return; this.entries.delete(key); this.entries.set(key, hit); return structuredClone(hit.value); }
+  set(key: string, workspaceId: string, value: Detail): void {
+    const old = this.entries.get(key); if (old) { this.bytes -= old.size; this.entries.delete(key); }
+    const copy = structuredClone(value); const size = Buffer.byteLength(JSON.stringify(copy), "utf8") + Buffer.byteLength(key, "utf8") + Buffer.byteLength(workspaceId, "utf8");
+    if (size > this.maxBytes || this.maxEntries < 1) return;
+    this.entries.set(key, { workspaceId, value: copy, size }); this.bytes += size;
+    while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) { const first = this.entries.keys().next().value as string; const item = this.entries.get(first)!; this.entries.delete(first); this.bytes -= item.size; }
+  }
+  clear(workspaceId?: string): void { for (const [key, item] of this.entries) if (workspaceId === undefined || item.workspaceId === workspaceId) { this.entries.delete(key); this.bytes -= item.size; } }
+}
+export const detailCache = new DetailCache();
+function limited(value: unknown): { text: string | null; truncated: boolean } {
+  if (value === undefined || value === null) return { text: null, truncated: false };
+  const raw = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  let result = "", bytes = 0; for (const c of raw) { const n = Buffer.byteLength(c); if (bytes + n > 8192) return { text: result, truncated: true }; result += c; bytes += n; }
+  return { text: result, truncated: false };
+}
+function partial(reason: string): Detail { return { userContent: "", assistantContent: "", tools: [], richBlocks: [], isPartial: true, unavailableReason: reason }; }
+export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, deps: { cache?: DetailCache; signal?: AbortSignal } = {}): Promise<Detail> {
+  const cache = deps.cache ?? detailCache;
+  const host = (await ctx.paseo.hosts.list()).self.serverId;
+  const key = JSON.stringify([host, input.workspaceId, input.agentId, input.cardId, input.epoch, input.seqStart, input.seqEnd]);
+  const hit = cache.get(key); if (hit) return hit;
+  let agent: Awaited<ReturnType<ReturnType<PluginHandlerContext["paseo"]["agents"]["ref"]>["refresh"]>>;
+  try { agent = await ctx.paseo.agents.ref(input.agentId).refresh(); }
+  catch { return partial("源会话不可用"); }
+  if (!agent || agent.agent.workspaceId !== input.workspaceId) return partial("源会话不存在或不属于该工作区");
+  const entries: Awaited<ReturnType<ReturnType<PluginHandlerContext["paseo"]["agents"]["ref"]>["timeline"]["refetch"]>>["entries"] = [];
+  let cursor = { epoch: input.epoch, seq: input.seqEnd + 1 };
+  const seen = new Set<string>();
+  try {
+    while (true) {
+      const page = await fetchPage(ctx, input.agentId, { direction: "before", cursor, limit: 100, projection: "projected" }, deps.signal);
+      if (page.epoch !== input.epoch || page.staleCursor || page.reset) return partial("历史版本已变化，请刷新图后重试");
+      if (page.error || page.gap) return partial("源历史不可用或存在缺失");
+      entries.push(...page.entries.filter(e => e.seqEnd >= input.seqStart && e.seqStart <= input.seqEnd));
+      if (page.entries.some(e => e.seqStart <= input.seqStart) || !page.hasOlder) break;
+      if (!page.startCursor || seen.has(JSON.stringify(page.startCursor))) return partial("历史分页不完整");
+      seen.add(JSON.stringify(page.startCursor)); cursor = page.startCursor;
+    }
+  } catch (error) { if (deps.signal?.aborted) throw error; return partial("源历史不可用"); }
+  entries.sort((a,b) => a.seqStart - b.seqStart);
+  if (!entries.length || entries[0].seqStart > input.seqStart || entries.at(-1)!.seqEnd < input.seqEnd) return partial("轮次条目缺失，请刷新图后重试");
+  const users: string[] = [], assistants: string[] = [], richBlocks: RichBlockSummary[] = [];
+  const tools = new Map<string, ToolDetailItem>(); let anonymous = 0;
+  for (const entry of entries) {
+    const item = entry.item;
+    if (item.type === "user_message") { users.push(item.text); if (item.images?.length) richBlocks.push({ kind: "images", summary: `图片 ${item.images.length} 张，请在原生会话查看` }); }
+    else if (item.type === "assistant_message") assistants.push(item.text);
+    else if (item.type === "plugin") richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` });
+    else if (item.type === "compaction") richBlocks.push({ kind: "compaction", summary: "上下文压缩记录，请在原生会话查看" });
+    else if (item.type === "todo") richBlocks.push({ kind: "todo", summary: `任务列表：${item.items.length} 项，请在原生会话查看` });
+    else if (item.type === "tool_call") {
+      const id = item.callId || `anonymous:${anonymous++}`; const previous = tools.get(id);
+      const detail = item.detail as unknown as Record<string, unknown>;
+      const output = detail.output ?? detail.result ?? (detail.type === "read" ? detail.content : undefined) ?? item.error;
+      const inputValue = detail.input ?? (detail.type === "shell" ? detail.command : detail.type === "search" ? detail.query : detail.type === "fetch" ? detail.url : detail.type === "write" ? detail.content : detail.type === "read" || detail.type === "edit" ? detail.filePath : undefined);
+      const a = limited(inputValue), b = limited(output);
+      tools.set(id, { callId: item.callId || null, name: item.name || previous?.name || "工具", status: item.status === "running" ? "running" : item.status === "failed" ? "failed" : "idle", inputSummary: a.text ?? previous?.inputSummary ?? null, outputSummary: b.text ?? previous?.outputSummary ?? null, truncated: a.truncated || b.truncated || !!previous?.truncated || detail.truncated === true });
+    }
+  }
+  const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, isPartial: false };
+  cache.set(key, input.workspaceId, result); return result;
+}

@@ -1,0 +1,104 @@
+import type { GraphEdge, TurnCard, TurnStatus, ToolStatus } from "../shared/models.js";
+
+// A structural subset of a Paseo projected entry. Optional fields permit providers
+// that supply extra per-turn metadata without assuming 0.18.2 always supplies it.
+export interface TimelineEntry {
+  seqStart: number;
+  seqEnd: number;
+  turnId?: string | null;
+  model?: string | null;
+  item: { type: string; text?: string; images?: unknown[]; callId?: string | null; status?: string; model?: string | null };
+}
+
+export interface ProjectTimelineOptions {
+  agentId: string;
+  epoch: string;
+  entries: readonly TimelineEntry[];
+  hasOlder?: boolean;
+  /** True only when the last projected turn is known to be the session's latest. */
+  isLatestTurn: boolean;
+  sessionCurrentModelId: string | null;
+  existingCards?: ReadonlyMap<string, TurnCard>;
+  activeTurnId?: string | null;
+  /** Explicit lifecycle evidence, keyed by cardId; never inferred from tool cancellation. */
+  turnStatuses?: ReadonlyMap<string, TurnStatus>;
+}
+
+function preview(text: string, limit: number): string {
+  const cleaned = text.replace(/^\s*(?:`{3,}|~{3,})[^\n]*$/gm, " ")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/\s+/gu, " ").trim();
+  // Replace malformed input surrogates rather than emit invalid Unicode.
+  return Array.from(cleaned, c => /^[\uD800-\uDFFF]$/.test(c) ? "\uFFFD" : c).slice(0, limit).join("");
+}
+
+function withinBytes(text: string, budget: number): string {
+  let result = "";
+  let used = 0;
+  for (const c of text) {
+    const bytes = Buffer.byteLength(c, "utf8");
+    if (used + bytes > budget) break;
+    result += c;
+    used += bytes;
+  }
+  return result;
+}
+
+/** Projects one ordered page. The caller decides whether its boundaries are complete. */
+export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnCard[]; edges: GraphEdge[] } {
+  const groups: TimelineEntry[][] = [];
+  for (const entry of options.entries) {
+    const turnId = entry.turnId || null;
+    const group = groups[groups.length - 1];
+    const currentId = group?.[0].turnId || null;
+    if (!group || (turnId !== currentId) || (!turnId && entry.item.type === "user_message")) {
+      groups.push([entry]);
+    } else {
+      group.push(entry);
+    }
+  }
+
+  const cards: TurnCard[] = groups.map((group, index) => {
+    const first = group[0];
+    const turnId = first.turnId || null;
+    const cardId = `${options.agentId}:${options.epoch}:${turnId ? `tid:${turnId}` : `seq:${first.seqStart}`}`;
+    const old = options.existingCards?.get(cardId);
+    const model = group.map(e => e.model || e.item.model).find((m): m is string => typeof m === "string" && m.length > 0);
+    const modelId = model ?? (old ? old.modelId : options.isLatestTurn && index === groups.length - 1 ? options.sessionCurrentModelId || null : null);
+    const modelScope = model ? "turn" : old ? old.modelScope : modelId !== null ? "session_current" : "unknown";
+    const calls = new Map<string, string>();
+    const anonymous: string[] = [];
+    for (const { item } of group) {
+      if (item.type !== "tool_call") continue;
+      if (item.callId) calls.set(item.callId, item.status ?? "");
+      else anonymous.push(item.status ?? "");
+    }
+    const statuses = [...calls.values(), ...anonymous];
+    const toolStatus: ToolStatus = statuses.includes("running") ? "running" : statuses.includes("failed") ? "failed" : "idle";
+    const userText = group.filter(e => e.item.type === "user_message").map(e => e.item.text ?? "").join("\n");
+    const assistantText = group.filter(e => e.item.type === "assistant_message").map(e => e.item.text ?? "").join("\n");
+    const userPreview = withinBytes(preview(userText, 240), 2048);
+    const assistantPreview = withinBytes(preview(assistantText, 320), 2048 - Buffer.byteLength(userPreview, "utf8"));
+    const explicitStatus = options.turnStatuses?.get(cardId);
+    const hasError = group.some(e => e.item.type === "error");
+    const turnStatus: TurnStatus = explicitStatus === "failed" || (hasError && !assistantText.trim()) ? "failed"
+      : explicitStatus === "canceled" || explicitStatus === "interrupted" ? explicitStatus
+      : toolStatus === "running" || (!!turnId && options.activeTurnId === turnId) ? "streaming"
+      : explicitStatus ?? "completed";
+    return {
+      cardId, agentId: options.agentId, epoch: options.epoch,
+      anchorKind: turnId ? "provider_turn_id" : "entry_seq_start", providerTurnId: turnId,
+      seqStart: first.seqStart, seqEnd: group.reduce((end, e) => Math.max(end, e.seqEnd), first.seqEnd), displayOrder: index,
+      userPreview, assistantPreview, modelId, modelScope,
+      toolCallCount: statuses.length, toolCountPartial: !!options.hasOlder && index === 0, toolStatus, turnStatus,
+      sourceKind: group.some(e => e.item.type === "user_message") ? "user" : "uncertain",
+      hasRichContent: group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type) || (e.item.type === "user_message" && !!e.item.images?.length)),
+    };
+  });
+  const edges: GraphEdge[] = cards.slice(1).map((card, i) => ({
+    edgeId: `seq:${cards[i].cardId}->${card.cardId}`, kind: "sequential",
+    fromCardId: cards[i].cardId, toCardId: card.cardId,
+    fromAgentId: options.agentId, toAgentId: options.agentId, evidenceSource: "timeline_sequence",
+  }));
+  return { cards, edges };
+}

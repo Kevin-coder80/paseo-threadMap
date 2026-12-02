@@ -25,11 +25,11 @@
   - **完成标准**：`npm run typecheck` 零报错；记录本机 Node、Paseo CLI/Daemon/Desktop 实测版本。
   - **核验记录**：已安装依赖，`npm run typecheck` 零报错；本机 Paseo CLI/Daemon/Desktop 均为 `0.18.2`，`@getpaseo/plugin@0.18.2`，架构师复审通过。
 
-- [ ] **0.2 核验桌面画布 DOM/SVG 承载、宿主 Markdown 安全边界与打包审计（V0.1）**
+- [x] **0.2 核验桌面画布 DOM/SVG 承载、宿主 Markdown 安全边界与打包审计（V0.1）**
   - **工作内容**：编写最小 `addWorkspacePanel` + `client/web.ts` 一次性探针，验证 Paseo Desktop（Electron）下 RNW 容器 ref 能否稳定挂载原生 DOM/SVG，捕获滚轮/指针/中文 IME 事件，并通过跨端 `rg` 审计；同步实测宿主 `@getpaseo/plugin/client/ui` 的 `Markdown` 组件对危险 HTML/脚本与 `javascript:` 链接的过滤边界。
   - **设计依据**：§3.2、§4.1、§4.2、§9.5、§12.1 (V0.1)
   - **完成标准**：桌面面板稳定渲染 SVG 曲线并响应缩放/平移/IME；确认宿主 `Markdown` 安全边界；`rg` 审计在 `client/web.ts` 之外零命中。若受阻，按 §4.2 记录是否降级方案 B。
-  - **当前进展（待刘哥桌面实操）**：探针代码、跨端审计、`typecheck` 与插件运行（`running`）均已过审；待刘哥在桌面打开「ThreadMap 探针」Tab 实测 SVG/滚轮拖拽/IME 与 Markdown 渲染后打勾。
+  - **核验记录**：2026-12-02 刘哥在 Paseo Desktop 实测通过：SVG 曲线渲染、鼠标滚轮放大缩小、中文输入、宿主 Markdown 展示均正常；静态 `typecheck`、跨端审计与插件 `running` 均已复审通过。
 
 - [x] **0.3 核验 Timeline 分页、稳定 ID、来源字段与流式重连（V0.2）**
   - **工作内容**：只读检查 `@getpaseo/plugin@0.18.2` 类型声明 `.d.ts`；在测试会话上验证 `antigravity` 与 `pi` 的 `agent.timeline.refetch`（含 `wholeTurns`）、`subscribe`、断线 `subscription_restored`、`epoch/rewind` 行为，记录 `TimelineItem` 实际字段。
@@ -49,11 +49,11 @@
   - **完成标准**：同/跨 Provider 至少各跑通 1 条路径；截点不含第 N+1 轮；`labels` 过滤可精准命中已创建 Agent；明确记录来源运行中时的历史轮次分支能力结论；清理临时测试探针。
   - **核验记录**：见 `阶段0-0.5-分支与跨Provider核验报告.md`（首轮因独立客户端连接超时打回，整改改用插件注入 `{ paseo }` RPC 后复审通过）。实测通过：空闲两步创建与 `labels` 精准查重、同 Provider（`better-paseo-antigravity/gemini-4-neon`）及双向跨 Provider（`better-paseo-antigravity ↔ pi/deepseek/deepseek-flash`）第 1 轮截点分支、来源运行中建分支、不传 `parent` 归档解耦；证实 `config.provider` 必须为 `provider/model`，`pi` 可省略 `modeId`；8 个测试 Agent 100% 归档零残留。
 
-- [ ] **0.6 核验原生会话跳转与轮次定位能力（V0.5）**
+- [x] **0.6 核验原生会话跳转与轮次定位能力（V0.5）**
   - **工作内容**：实测 `navigation.openAgent` 与 `workspaceLayout.open({ panelId: "paseo/agent" })` 在桌面多标签/分屏下的切换表现，核验是否存在公开参数支持滚到指定历史轮次。
   - **设计依据**：§3.2、§9.1、§12.1 (V0.5)
   - **完成标准**：证实可稳定打开目标原生会话；明确记录是否支持轮次级定位（不支持则锁定验收口径为“打开会话”）。
-  - **当前进展（待刘哥桌面实操）**：已核验 `contracts.d.ts`：`navigation.openAgent` 无轮次定位参数，且 0.18.2 未公开 `workspaceLayout` 契约；已在桌面探针增加「测试打开首个活跃会话」按钮，待刘哥桌面点击确认后打勾。
+  - **核验记录**：已核验 `contracts.d.ts`：`navigation.openAgent` 无轮次定位参数，0.18.2 未公开 `workspaceLayout` 契约；2026-12-02 刘哥在桌面点击「测试打开首个活跃会话」按钮实测可正常打开目标原生会话。正式锁定验收口径为“打开目标原生会话”。
 
 - [x] **0.7 核验持久化存储目录、卸载行为与 `agent.metadata` 冗余，冻结阶段 0 报告（V0.6）**
   - **工作内容**：核验插件子进程读写用户独立数据目录权限、卸载插件后本地数据与原生会话的保留表现，以及 `agent.metadata` 写入精简血缘的持久性与大小限制；汇总 0.1~0.7 输出《阶段 0 能力核验报告》并冻结首发 Provider 支持矩阵。
@@ -68,47 +68,54 @@
 > 前置条件：阶段 0 完成并获批启动开发。  
 > 目标：跑通“服务端投影历史会话 → 客户端只读展示结构与状态 → 点击卡片按需阅读完整正文与工具详情”。
 
-- [ ] **1.1 定义共享数据模型与 Zod RPC/Subscription 契约**
+- [x] **1.1 定义共享数据模型与 Zod RPC/Subscription 契约**
   - **模块范围**：`shared/models.ts`、`shared/contracts.ts`
   - **工作内容**：定义 `WorkspaceGraph`、`SessionGroup`、`TurnCard`、`GraphEdge`（`sequential` / `branch` / `collaboration` / `session_parent_unknown_turn`）、`BranchCutPoint`、错误码枚举，以及 8 个 RPC 与 `threadmap.watchWorkspace` 订阅的 Zod 契约。
   - **设计依据**：§4.3、§5.1、§5.3、§7.1、§7.2
   - **完成标准**：`shared/` 零 Node/React/RN 导入；契约单测覆盖合法与非法载荷校验；`npm run typecheck` 通过。
+  - **核验记录**：首轮 Review 补齐会话分页游标、归档父源摘要与分支阻断字段后复审通过；8 个全小写 RPC 与 1 个 Subscription 契约均就位，`shared/` 零越界导入，`tests/shared-contracts.test.mjs` 15/15 通过，`npm run typecheck` 零报错。
 
-- [ ] **1.2 实现 Timeline 轮次聚合与稳定 ID 投影器**
+- [x] **1.2 实现 Timeline 轮次聚合与稳定 ID 投影器**
   - **模块范围**：`server/projector.ts`
   - **工作内容**：实现 Timeline 条目到 `TurnCard` 的投影：生成 `agentId:epoch:anchorKey` 复合稳定 ID；按结构化字段区分真实提问/系统注入/不确定来源（不误删真实问题）；按 `callId` 去重统计工具次数与状态（不完整标 partial）；轮次级模型标签优先且绝不追溯改写历史卡；按 Unicode 码点安全截断短预览（单卡 ≤ 2 KiB）；兼容中断/取消/错误轮次成卡。
   - **设计依据**：§5.2、§5.4
   - **完成标准**：覆盖单测验证：中途换模型不污染旧卡、工具调用+结果合并计 1 次、emoji 不被截断乱码、异常/取消轮次正常成卡。
+  - **核验记录**：`server/projector.ts` 一次过审；实现稳定 `tid`/`seq` 锚点、历史模型标签锁定、工具 `callId` 去重与状态聚合、Unicode 码点+2 KiB 字节上限安全截断及顺序边生成；`tests/projector.test.mjs` 与契约单测共 20/20 通过，`typecheck` 与服务端边界审计零违规。
 
-- [ ] **1.3 实现历史分页回填、L2 短预览索引与图查询 RPC**
+- [x] **1.3 实现历史分页回填、L2 短预览索引与图查询 RPC**
   - **模块范围**：`server/storage.ts`（L2 索引部分）、`server/index-loader.ts`、`index.server.ts`
   - **工作内容**：实现工作区历史分批索引（当前原生活跃会话优先、有界并发 2~3、支持 `AbortSignal` 取消、兼容 `wholeTurns` 能力降级）；实现 L2 `preview-index.v1.json` 读写；注册 `threadmap.getGraph` 与 `threadmap.loadOlderTurns` 处理器。**接口桩边界**：WP1 阶段 `getGraph` 先预留 L1 元数据注入接口（默认返回空布局、空分支血缘与 `metaHealth: "ok"`），待 `2.2` 无缝接入真实 L1。
   - **设计依据**：§6.1、§7.1、§8.1
   - **完成标准**：3 会话×10 轮历史准确返回图快照与 `hasOlder` 游标；未加载区域不伪装为空；索引过程可取消。
+  - **核验记录**：已对齐宿主 `epoch: string` 契约；`server/storage.ts`（SHA-256 隔离、原子写、L1 空桩）与 `server/index-loader.ts`（优先调度、并发池 3、`wholeTurns` 降级、未知父源边）均过审并注册 `threadmap.get-graph`/`threadmap.load-older-turns`；单测与插件重载 `running` 全通过。
 
-- [ ] **1.4 实现单轮详情按需加载、非文本降级拼装与 L3 内存缓存**
+- [x] **1.4 实现单轮详情按需加载、非文本降级拼装与 L3 内存缓存**
   - **模块范围**：`server/detail-loader.ts`
   - **工作内容**：注册 `threadmap.getTurnDetail`，按 `(agentId, epoch, seqStart, seqEnd)` 拉取完整问答正文、工具调用入参/出参摘要（超长截断标记）、Gen-UI/图片/附件降级摘要块；实现服务端 L3 正文 LRU 缓存（≤ 16 MiB / 128 轮）。
   - **设计依据**：§7.1、§8.1、§9.5、§11.1
   - **完成标准**：带工具调用和 Gen-UI/附件的轮次返回准确详情与降级块；宿主不开放字段明确返回 `unavailableReason`；LRU 超限正常淘汰。
+  - **核验记录**：`server/detail-loader.ts` 实现工作区归属校验、按 `callId` 工具去重与 8 KiB 截断标记、`images`/`plugin`/`compaction`/`todo` 降级块、`epoch` 失效提示及 16 MiB/128 轮双上限 `DetailCache`；全部 26 项单测通过，插件 `running` 无报错。
 
-- [ ] **1.5 注册工作区「脉络图」面板入口、命令中心与移动端占位**
+- [x] **1.5 注册工作区「脉络图」面板入口、命令中心与移动端占位**
   - **模块范围**：`index.client.tsx`、`client/components/ThreadMapPanel.tsx`
   - **工作内容**：替换默认 Greeting 骨架，通过 `addWorkspacePanel` 注册「脉络图」工作区面板，通过 `addCommandCenterItem` 注册快捷打开项；移动端（`layout.platform !== "web"`）渲染友好占位提示。（注：`addHeaderButton` 顶栏第二入口按刘哥决策 §13.2 决定是否追加。）
   - **设计依据**：§2.1 (R01)、§3.2、§4.3
   - **完成标准**：桌面工作区可见「脉络图」Tab 并正常打开；移动端分支渲染无报错；跨端 `rg` 审计通过。
+  - **核验记录**：已清理 Greeting 与阶段 0 临时代码，`index.client.tsx` 注册 `threadmap` 面板与 `open-threadmap` 命令中心项并正确清理；移动端占位、跨端审计零违规、插件 `running` 无报错。
 
-- [ ] **1.6 实现客户端查询层、请求代数栅栏与基础状态壳层**
+- [x] **1.6 实现客户端查询层、请求代数栅栏与基础状态壳层**
   - **模块范围**：`client/state/workspaceGuard.ts`、`client/hooks/useGraphData.ts`
   - **工作内容**：集成 `useWorkspace` / `useAgent`（仅读宿主基础态）与 `useRpc` + TanStack Query；实现 `(hostId, workspaceId, viewGeneration)` 请求代数栅栏丢弃迟到响应；实现空状态、加载骨架、索引进度条（可取消）、源历史缺失与“加载更早历史”交互。
   - **设计依据**：§6.1、§6.4、§11.3
   - **完成标准**：快速切换工作区时迟到响应被拦截不覆盖新视图；空工作区与缺失历史提示清晰。
+  - **核验记录**：`WorkspaceGuard` 与 `ClientDetailCache`（8 MiB / 64 轮）单测通过（全量 28/28 通过）；`ThreadMapPanel` 完整覆盖空态/加载/错误重试/更早历史分页与工作区切换隔离。
 
-- [ ] **1.7 实现右侧详情抽屉（宿主 Markdown、工具折叠与富内容降级）**
+- [x] **1.7 实现右侧详情抽屉（宿主 Markdown、工具折叠与富内容降级）**
   - **模块范围**：`client/components/DetailDrawer.tsx`
   - **工作内容**：点击卡片按需调用 `threadmap.getTurnDetail`（支持切卡取消过期请求）并维护客户端正文 LRU（≤ 8 MiB / 64 轮）；使用宿主 `@getpaseo/plugin/client/ui` 的 `Markdown` 渲染正文（禁脚本、安全链接）；工具过程默认折叠、点击展开入参/出参；Gen-UI/图片/附件展示类型+摘要+「去原生会话查看」按钮。
   - **设计依据**：§4.4、§9.5、§11.1
   - **完成标准**：单轮完整正文、折叠工具详情、Gen-UI/附件降级卡均正常显示，切卡无旧详情闪现覆盖。
+  - **核验记录**：`DetailDrawer.tsx` 复用宿主 `Markdown`、默认折叠按需展开工具入参/出参及截断提示、展示富内容降级与「打开原生会话」按钮、`isPartial` 异常提示清晰，全部颜色取自 `theme.colors`。
 
 ---
 
