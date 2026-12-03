@@ -44,7 +44,14 @@ test('tools deduplicate by callId using latest status, anonymous calls count sep
   assert.equal(run(entries.slice(0,-1)).cards[0].toolStatus,'failed');
   assert.equal(run(entries.slice(0,3)).cards[0].toolStatus,'idle');
   assert.equal(run(entries).cards[0].toolCountPartial,false);
-  assert.equal(run([e(1,'user_message',{},'1')],{activeTurnId:'1'}).cards[0].turnStatus,'streaming');
+  assert.equal(run([e(1,'user_message',{text:'问题'},'1')],{activeTurnId:'1'}).cards[0].turnStatus,'streaming');
+});
+
+test('empty shell groups are omitted and remaining cards and edges are contiguous', () => {
+  const {cards, edges}=run([e(1,'user_message',{text:'  '},'empty1'), e(2,'assistant_message',{text:'\n'},'empty1'), e(3,'user_message',{text:'一'},'one'), e(4,'reasoning',{},'empty2'), e(5,'tool_call',{status:'completed'},'tool'), e(6,'assistant_message',{text:'二'},'two'), e(7,'user_message',{},'empty3')]);
+  assert.deepEqual(cards.map(c=>c.providerTurnId),['one','tool','two']);
+  assert.deepEqual(cards.map(c=>c.displayOrder),[0,1,2]);
+  assert.deepEqual(edges.map(e=>[e.fromCardId,e.toCardId]),[[cards[0].cardId,cards[1].cardId],[cards[1].cardId,cards[2].cardId]]);
 });
 
 test('Unicode safe bounded previews and markdown cleanup', () => {

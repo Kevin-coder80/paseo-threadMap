@@ -11,7 +11,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } });
 const c = await import('../shared/contracts.ts');
 const m = await import('../shared/models.ts');
-const rpcs = [c.getGraphRpc, c.loadOlderTurnsRpc, c.getTurnDetailRpc, c.saveLayoutRpc, c.sendFollowUpRpc, c.previewBranchRpc, c.createBranchRpc, c.recoverBranchRpc];
+const rpcs = [c.getGraphRpc, c.loadOlderTurnsRpc, c.getTurnDetailRpc, c.saveLayoutRpc, c.sendFollowUpRpc, c.previewBranchRpc, c.createBranchRpc, c.recoverBranchRpc, c.recoverMetaRpc];
 const cutPoint = { sourceAgentId: 'a', sourceCardId: 'c', sourceEpoch: "1", sourceSeqEnd: 2 };
 const card = { cardId: 'c', agentId: 'a', anchorKind: 'provider_turn_id', providerTurnId: 't', epoch: "1", seqStart: 1, seqEnd: 2, displayOrder: 0, userPreview: '', assistantPreview: '', modelId: null, modelScope: 'unknown', toolCallCount: 0, toolCountPartial: false, toolStatus: 'idle', turnStatus: 'completed', sourceKind: 'uncertain', hasRichContent: false };
 const edge = { edgeId: 'e', kind: 'branch', fromCardId: 'c', toCardId: 'd', fromAgentId: 'a', toAgentId: 'b', branchMode: 'context_branch', evidenceSource: 'lineage' };
@@ -24,6 +24,7 @@ const inputs = [
   { workspaceId: 'w', sourceAgentId: 'a', sourceCardId: 'c', targetProvider: 'pi', targetModel: 'model', newPrompt: 'hello', handoffScope: 'full_until_turn' },
   { workspaceId: 'w', clientOperationId: 'op', sourceAgentId: 'a', sourceCardId: 'c', cutPoint, targetConfig: {provider: 'pi', model: 'model'}, handoffScope: 'full_until_turn', newPrompt: 'hello' },
   { workspaceId: 'w', clientOperationId: 'op', newAgentId: 'b', action: 'register_lineage' },
+  { workspaceId: 'w', action: 'restore_backup' },
 ];
 const outputs = [
   { hostId: 'h', workspaceId: 'w', schemaVersion: 1, metaRevision: 0, metaHealth: 'ok', sessions: [session], cards: [card], edges: [edge], layout: {positions: {}, collapsedCardIds: []}, camera: null, indexingProgress: progress },
@@ -32,9 +33,10 @@ const outputs = [
   {metaRevision: 1, savedAt: 'now'}, {status: 'accepted'},
   {branchMode: 'context_branch', cutPoint, includedTurns: 1, missingItems: [], budget: {estimatedTokens: 20, limitTokens: null, isEstimated: true, exceedsLimit: false}, sharedCwdWarning: 'shared', targetSupportStatus: 'verified', hasUnreadEarlierHistory: false, blockedReason: null},
   {phase: 'completed', newAgentId: 'b', branchEdge: edge}, {phase: 'completed', branchEdge: edge},
+  {metaRevision: 2, savedAt: 'now'},
 ];
 test('all exact names follow Paseo naming rules', () => {
-  assert.deepEqual([...rpcs, c.watchWorkspaceSubscription].map(x => x.name), ['threadmap.get-graph','threadmap.load-older-turns','threadmap.get-turn-detail','threadmap.save-layout','threadmap.send-follow-up','threadmap.preview-branch','threadmap.create-branch','threadmap.recover-branch','threadmap.watch-workspace']);
+  assert.deepEqual([...rpcs, c.watchWorkspaceSubscription].map(x => x.name), ['threadmap.get-graph','threadmap.load-older-turns','threadmap.get-turn-detail','threadmap.save-layout','threadmap.send-follow-up','threadmap.preview-branch','threadmap.create-branch','threadmap.recover-branch','threadmap.recover-meta','threadmap.watch-workspace']);
   for (const x of [...rpcs, c.watchWorkspaceSubscription]) assert.match(x.name, /^[a-z][a-z0-9.-]*$/);
 });
 for (const [i, rpc] of rpcs.entries()) test(`${rpc.name} validates both directions`, () => {
@@ -42,6 +44,11 @@ for (const [i, rpc] of rpcs.entries()) test(`${rpc.name} validates both directio
   assert.equal(rpc.output.safeParse(outputs[i]).success, true);
   assert.equal(rpc.input.safeParse({...inputs[i], workspaceId: undefined}).success, false);
   assert.equal(rpc.output.safeParse({}).success, false);
+});
+test('recover-meta accepts only explicit recovery actions and layout backup can be cleared', () => {
+  assert.equal(c.recoverMetaRpc.input.safeParse({workspaceId:'w',action:'reset_meta'}).success,true);
+  assert.equal(c.recoverMetaRpc.input.safeParse({workspaceId:'w',action:'erase'}).success,false);
+  assert.equal(c.saveLayoutRpc.input.safeParse({workspaceId:'w',expectedRevision:0,patch:{layoutBackup:null}}).success,true);
 });
 test('models reject invalid enums, invalid edges and invalid cursors', () => {
   assert.equal(m.TurnCardSchema.safeParse({...card, modelScope: 'invented'}).success, false);

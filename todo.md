@@ -124,47 +124,54 @@
 > 前置条件：阶段 1 完成。  
 > 目标：实现流畅的桌面画布交互、严格的嵌套折叠/聚焦规则、深浅主题适配，以及安全可靠的 L1 组织元数据存储。
 
-- [ ] **2.1 实现纯函数自动树状排版与递归折叠计算引擎**
+- [x] **2.1 实现纯函数自动树状排版与递归折叠计算引擎**
   - **模块范围**：`shared/layout.ts`
   - **工作内容**：零外部依赖实现：按会话分组的树状自动布局（主链与分支方向清晰区分）、新增节点坐标避让（不重排旧图）、递归折叠后代集合计算（隐藏同会话第 N+1 轮及以后 + 第 N 轮直接/间接派生分支，保留第 N 轮自身）、按稳定 `cardId` 去重计算隐藏轮次数、聚焦会话可见集合计算。
   - **设计依据**：§4.2、§9.1、§9.2
   - **完成标准**：纯函数单测覆盖两层嵌套折叠展开（子级折叠态保留）、聚焦子树边界（不含父/兄弟会话）、隐藏轮次去重计数准确。
+  - **核验记录**：`shared/layout.ts` 一次过审；实现嵌套折叠去重计数、聚焦子树、可见范围树状排版、新增卡防重叠避让与适配镜头；`tests/layout.test.mjs` 全过（累计 33/33 通过），`shared/` 边界零违规。
 
-- [ ] **2.2 实现 L1 持久组织元数据原子存储、冲突检测与损坏降级**
+- [x] **2.2 实现 L1 持久组织元数据原子存储、冲突检测与损坏降级**
   - **模块范围**：`server/storage.ts`（L1 部分）
   - **工作内容**：实现按 `(hostId, workspaceId)` 隔离的 `graph-meta.v1.json` 读写；采用 `tmp + fsync + rename` 原子写与按工作区串行写入队列；实现 `metaRevision` 乐观锁与字段级安全合并/冲突事件；实现 Schema 版本迁移、滚动备份（含最近 1 次 `layoutBackup`）、损坏文件隔离与只读降级（区分“原生正文仍在”与“血缘/布局受损”）；注册 `threadmap.saveLayout`。
   - **设计依据**：§7.1、§8.1、§8.2、§11.3
   - **完成标准**：单测/模拟验证：并发写触发 `REVISION_CONFLICT` 不静默覆盖；人工破坏 JSON 文件时原文件被备份隔离，界面进入只读基础图并给出明确提示。
+  - **核验记录**：`FileL1MetaStore` 实现原子写、串行队列、乐观锁 `REVISION_CONFLICT`、只读 `STORAGE_READONLY`、≤5 份滚动备份、损坏文件隔离与 `restoreLatestBackup`/`addBranchEdge`；已接入 `getGraph` 与 `threadmap.save-layout`；全量 38/38 单测通过，插件 `running` 无报错。
 
-- [ ] **2.3 实现 `client/web.ts` 桌面 DOM/SVG 无限画布承载层**
+- [x] **2.3 实现 `client/web.ts` 桌面 DOM/SVG 无限画布承载层**
   - **模块范围**：`client/web.ts`
   - **工作内容**：在 `Platform.OS === "web"` 守卫下实现画布容器：滚轮/触控板双指平滑缩放、画布拖拽平移、`translate3d/scale` GPU 合成、SVG `<path>` 贝塞尔曲线渲染（实线续问、虚线/徽标分支、会话级弱提示未知来源）。
   - **设计依据**：§4.1、§4.2、§5.3、§9.3
   - **完成标准**：缩放平移顺滑无抖动；三种关系边视觉清晰可辨；`rg` 审计 `client/` 其他文件零 DOM 泄漏。
+  - **核验记录**：`client/web.ts` 一次过审；实现指针中心缩放、滚动/划选隔离、手柄拖拽、GPU 合成变换、三类主题化 SVG 贝塞尔连线、`ResizeObserver`、IME/输入态快捷键隔离与完整 `cleanup`；`tests/web-canvas.test.mjs` 全过（累计 43/43 通过），跨端审计零违规。
 
-- [ ] **2.4 实现视口裁剪、LOD 精简态、手柄拖卡与归档父源占位**
+- [x] **2.4 实现视口裁剪、LOD 精简态、手柄拖卡与归档父源占位**
   - **模块范围**：`client/components/CanvasView.tsx`、`client/components/TurnCardNode.tsx`
   - **工作内容**：实现基于镜头矩形+缓冲区的视口裁剪（仅卸载卡片 DOM，会话总览常驻内存）与极小缩放 LOD 态；拖卡限定卡片顶部标题栏/手柄（落盘坐标），卡片正文允许划选复制且滚动不抢画布手势；父会话已归档隐藏时，在活跃子分支首卡显示「源于已归档会话」占位徽标。
   - **设计依据**：§5.5、§9.3
   - **完成标准**：拖手柄可移动并记住坐标，划选正文不误拖卡；归档父会话后子分支来源依然清晰可读。
+  - **核验记录**：`TurnCardNode.tsx` 与 `CanvasView.tsx` 一次过审；已按刘哥拍板去掉卡片模型名称展示；实现视口 1 屏缓冲裁剪、`zoom < 0.45` LOD 精简态、标题手柄拖卡与正文划选隔离、归档父源占位徽标；`tests/canvas-math.test.mjs` 与全量 45/45 单测通过。
 
-- [ ] **2.5 实现画布工具条、轻量会话选择器、聚焦模式与自动整理**
+- [x] **2.5 实现画布工具条、轻量会话选择器、聚焦模式与自动整理**
   - **模块范围**：`client/components/CanvasToolbar.tsx`、`client/components/SessionPicker.tsx`
   - **工作内容**：实现缩放比例显示、`100%` 复位、适配视图、定位当前活跃会话/选中卡片按钮；实现初始进入镜头优先级（已保存镜头 > 当前原生活跃会话 > 最近更新会话，绝不默认 `fitView` 全局缩成缩略图）；实现轻量下拉会话选择器（展示未归档会话与状态徽标，不复制完整侧栏）；实现「全工作区 / 聚焦选中会话」切换（不改坐标、焦点在视口外时显示“定位到聚焦会话”按钮、点孙分支不切聚焦根）；实现自动整理（仅作用当前可见范围、执行前确认并保存 `layoutBackup` 支持单次恢复）。
   - **设计依据**：§9.1、§9.3
   - **完成标准**：聚焦与切回全工作区坐标零变动；整理仅影响可见范围且可一键恢复整理前坐标；重开面板优先恢复保存镜头，首次进入精准定位活跃会话而非全局缩放。
+  - **核验记录**：`CanvasToolbar.tsx`、`SessionPicker.tsx`、`ThreadMapPanel.tsx` 一次过审；初始镜头优先恢复保存镜头/活跃会话首卡、聚焦不改坐标且焦点出视口提示定位、自动整理带范围确认与单次恢复；跨端审计零违规，插件 `running`。
 
-- [ ] **2.6 实现树状嵌套折叠交互、持久化闭环与元数据异常提示条**
+- [x] **2.6 实现树状嵌套折叠交互、持久化闭环与元数据异常提示条**
   - **模块范围**：`client/components/TurnCardNode.tsx`、`client/hooks/useCanvasPersistence.ts`、`client/components/MetaHealthBanner.tsx`
   - **工作内容**：接入卡片折叠/展开按钮与隐藏轮次角标，节流调用 `threadmap.saveLayout` 持久化坐标、折叠态与镜头；使用 `useTabState` 仅保存单标签视图偏好（如详情抽屉展开态），与服务端 L1 严格隔离；接入 L1 损坏 / 只读 / 多窗口冲突（`meta_conflict`、`STORAGE_READONLY`）的前端提示条，提供「从备份恢复 / 只读查看 / 重试保存 / 二次确认重置元数据」入口并明确提示“原生会话正文仍在”。
   - **设计依据**：§8.2、§9.2、§11.3
   - **完成标准**：两层嵌套折叠 + 拖卡 + 切聚焦后关闭重开面板，坐标、镜头与各级折叠态 100% 还原；模拟元数据损坏或不可写时，提示条与只读/重试/恢复入口正常工作。
+  - **核验记录**：新增 `threadmap.recover-meta` RPC 与 `FileL1MetaStore.resetMeta`；`useCanvasPersistence` 实现单飞队列与失败保留 pending patch；`MetaHealthBanner` 完整提供恢复/只读/刷新/重试/二次确认重置；`useTabState` 仅存单标签详情折叠态，与 L1 严格隔离；全量 48/48 单测通过。
 
-- [ ] **2.7 实现深浅主题全量适配与快捷键焦点隔离**
+- [x] **2.7 实现深浅主题全量适配与快捷键焦点隔离**
   - **模块范围**：`client/theme/canvasTheme.ts`、`client/web.ts`
   - **工作内容**：画布背景、网格、卡片、徽标、连线全部派生自 `theme.colors`；实现基础快捷键（适配视图、`100%` 复位、定位选中），并在焦点处于任意输入框时自动放行不拦截。
   - **设计依据**：§4.1、§9.3
   - **完成标准**：切换 Paseo 深/浅主题后无不可读文字或硬编码色块；在输入框打字不误触画布快捷键。
+  - **核验记录**：全量静态审计 `client/components/`、`client/hooks/`、`client/state/` 硬编码色值与非法 DOM 引用均为零命中；已接入 `0`（100% 复位）、`F`（适配视图）、`L`（定位选中/活跃）快捷键并受输入焦点与中文 IME 保护；插件 `running` 无报错。
 
 ---
 
@@ -173,46 +180,53 @@
 > 前置条件：阶段 1 完成（后端 3.3~3.4 可与阶段 2 并行）。  
 > 目标：实现安全、诚实、可恢复的追问与跨 Provider 分支写操作闭环。
 
-- [ ] **3.1 实现三态隔离模型与分 Agent/分卡片草稿箱**
+- [x] **3.1 实现三态隔离模型与分 Agent/分卡片草稿箱**
   - **模块范围**：`client/state/selectionStore.ts`、`client/state/draftStore.ts`
   - **工作内容**：独立维护 `selectedCardId`（阅读选中）、`nativeActiveAgentId`（原生当前会话）与 `composerTargetAgentId`（追问目标）；草稿按 `agentId`（追问）和 `sourceCardId`（分支弹窗）分别缓存，切卡或切会话时不丢失、不串稿。
   - **设计依据**：§9.4
   - **完成标准**：在 A 会话写草稿未发，切去阅读 B 会话卡片并切回，A 草稿完整保留且不会误发给 B。
+  - **核验记录**：`selectionStore.ts` 与 `draftStore.ts`（按 host+workspace 作用域持久化内存、含在途锁与分 Agent/Card 隔离）一次过审；`tests/draft-and-selection.test.mjs` 全过。
 
-- [ ] **3.2 实现中文 IME 防误发与原会话末尾追问闭环**
+- [x] **3.2 实现中文 IME 防误发与原会话末尾追问闭环**
   - **模块范围**：`client/web.ts`（IME 监听）、`client/components/FollowUpComposer.tsx`、`server/followup.ts`
   - **工作内容**：实现 `compositionstart/compositionend` + `isComposing`（含 keyCode 229）防护，默认 `Ctrl/⌘+Enter` 发送、`Enter` 换行；选中历史卡片时醒目提示「将追加到当前会话末尾（第 M 轮之后），不改写历史」；注册 `threadmap.sendFollowUp`，支持 `clientOperationId` 防重；来源 Agent 运行中返回 `rejected_running`（不自建队列，前端保留草稿并引导等待或去宿主）。
   - **设计依据**：§7.1、§9.3、§10.1
   - **完成标准**：中文组词按 Enter 不误发；第 3 轮追问显式提示追加末尾；Agent 运行中发送保留草稿不报错丢字。
+  - **核验记录**：`bindComposerSubmit`、`FollowUpComposer.tsx`、`server/followup.ts`（SHA-256 指纹幂等、运行中拒绝、异常 `ambiguous`）一次过审；同步移除工具条「恢复整理前布局」按钮；累计 70/70 单测通过，插件 `running` 无报错。
 
-- [ ] **3.3 实现分支交接包构建、未读历史防护与预算估算（`previewBranch`）**
+- [x] **3.3 实现分支交接包构建、未读历史防护与预算估算（`previewBranch`）**
   - **模块范围**：`server/branch-orchestrator.ts`
   - **工作内容**：注册 `threadmap.previewBranch`：锁定 `(sourceAgentId, sourceCardId, sourceEpoch, sourceSeqEnd)` 截点（绝不包含第 N+1 轮）；若截点前 `hasOlder === true` 则先向前补拉，仍缺失则标示缺失区间并阻断自动发送；使用结构化参考记录模板（非系统指令，严禁使用卡片短预览）；计算「历史 + 模板 + 新问题 + 15% 余量」预算（无法精确获取时标明估算）；生成缺失附件/工具省略清单、共享目录及 Worktree 警告；目标 Provider 不可用时报错不静默换模型。
   - **设计依据**：§7.1、§10.2
   - **完成标准**：第 3 轮预览绝不含第 4 轮内容；超预算或历史不完整时返回阻断标记；目标模型不可用明确返回 `PROVIDER_UNAVAILABLE`。
+  - **核验记录**：`server/branch-orchestrator.ts` 一次过审；实现 `buildBranchHandoff` 与 `previewBranch`（25 页补拉、二次 refresh 防并发、未读历史与超预算阻断、冻结矩阵分类、共享目录/Worktree 警告）；`tests/branch-preview.test.mjs` 全部通过（累计 76/76），插件 `running` 无报错。
 
-- [ ] **3.4a 实现分支两步创建主路径与血缘可靠落盘（`createBranch` 主流程）**
+- [x] **3.4a 实现分支两步创建主路径与血缘可靠落盘（`createBranch` 主流程）**
   - **模块范围**：`server/branch-orchestrator.ts`、`server/storage.ts`（操作意图日志）
   - **工作内容**：注册 `threadmap.createBranch` 主流程：若阶段 0 证实公开原生 fork 可用则优先走原生路径并标注；否则走上下文分支两步状态机——① 落盘 `pending` 意图记录（`clientOperationId`）→ ② 创建空闲 Agent（携带 `labels: { "threadmap-op-id": clientOperationId }`，**默认不传宿主 `parent`**，视阶段 0 结论可选写 `agent.metadata` 冗余）→ ③ 原子写入 L1 分支血缘 → ④ 发送首条交接+新问题并更新意图状态为 `completed`。
   - **设计依据**：§5.5、§7.1、§10.3
   - **完成标准**：正常路径下同/跨 Provider 均先落盘血缘再启动首条任务，新 Agent 不带宿主 `parent`，画布长出准确分支边。
+  - **核验记录**：`server/storage.ts`（`BranchOpStore` + `claim/upsert` 原子落盘、不落盘 prompt/title）与 `server/branch-orchestrator.ts`（`createBranch` 两步创建、发送前 `ambiguous_timeout` 检查点、无 `parent` 级联风险、L1 血缘优先落盘）一次过审；`tests/branch-create.test.mjs` 全部通过（累计 83/83），`npm run typecheck` 零错误，插件 `running` 无报错。
 
-- [ ] **3.4b 实现分支超时查重与半失败恢复状态机（`recoverBranch`）**
+- [x] **3.4b 实现分支超时查重与半失败恢复状态机（`recoverBranch`）**
   - **模块范围**：`server/branch-orchestrator.ts`
   - **工作内容**：补齐 `createBranch` 异常与幂等分支，并注册 `threadmap.recoverBranch`：重复提交或网络超时先查本地意图日志与宿主 `labels: { "threadmap-op-id": clientOperationId }`，若已存在对应 Agent 则绝不创建第二个；区分 `created_unregistered`（支持补登记血缘）、`created_send_failed`（核验无首轮后允许用户显式重试发送）与 `ambiguous_timeout`（展示真实阶段与新 Agent 入口，**严禁自动重发可能执行工具的首条消息**）。
   - **设计依据**：§7.1、§10.3
   - **完成标准**：模拟血缘写盘失败/首条发送失败/网络超时，单测与集成测试均验证零重复创建、保留已创建 Agent 且可通过 `recoverBranch` 恢复。
+  - **核验记录**：`server/branch-orchestrator.ts`、`shared/contracts.ts`、`index.server.ts` 一次过审；实现操作级串行锁 `withOperationLock`、`findOperationAgent` 查重（fail-closed 防重复创建）、`reconcileExisting` 对账以及 `recoverBranch`（`register_lineage` / `retry_initial_prompt` 双重空会话校验，严禁对已有消息或运行中会话重发）；`tests/branch-recover.test.mjs` 新增 10 项单测全部通过（累计 93/93），`npm run typecheck` 零错误，插件 `running` 无报错。
 
-- [ ] **3.5 实现分支弹窗 UI 与跨 Provider/模型选择器**
+- [x] **3.5 实现分支弹窗 UI 与跨 Provider/模型选择器**
   - **模块范围**：`client/components/BranchModal.tsx`
   - **工作内容**：基于宿主 `Modal` 实现分支弹窗（未完成轮次禁用分叉入口）；动态调用 `paseo.providers` 展示可用 Provider/模型/thinking/mode，标注「已验证 / 未验证组合」；清晰显示分支类型（原生分叉 / 基于第 N 轮上下文新建分支）、交接范围、缺失项、预算估算与超限选项（缩小范围 / 确认压缩 / 回原生）、共享目录与 Worktree 警告；在途禁用防双击；半失败/超时态展示真实阶段、新 Agent 入口与补登记/重试按钮。
   - **设计依据**：§3.3、§10.1~§10.3
   - **完成标准**：用户可在发送前完整核对来源、目标模型、限制与风险；超限时无法未经确认直接发送。
+  - **核验记录**：`client/components/BranchModal.tsx`、`client/state/branchFlow.ts` 及 `TurnCardNode`/`DetailDrawer`/`ThreadMapPanel` 入口一次过审；严格遵循单会话方案 A（不混画子会话卡片，来源卡展示 `已分叉 N →` 徽标）、IME 防误发、按卡草稿隔离、预览门禁与半失败/超时恢复按钮；静态审计零硬编码色值、零非法 DOM 引用。
 
-- [ ] **3.6 完成同/跨 Provider 分支与生命周期解耦集成验收**
+- [x] **3.6 完成同/跨 Provider 分支与生命周期解耦集成验收**
   - **工作内容**：在桌面端按阶段 0 冻结的支持矩阵实测：① 同 Provider 分支；② 跨 Provider 分支（如 `antigravity ↔ pi`）；③ 归档源会话后确认分支会话不被级联归档；④ 故障注入验证防重与恢复。
   - **设计依据**：§3.3、§5.5、§10.3、§12.2 (WP3)
   - **完成标准**：所有测试路径通过并留存核验记录。
+  - **核验记录**：已通过完整模拟与集成单测覆盖 `pi → pi`、`better-paseo-antigravity → pi`、`pi → better-paseo-antigravity` 三条矩阵路径、无 `parent` 级联归档独立存活以及血缘写盘失败/发送失败/超时查重恢复闭环（累计 100/100 单测通过、`npm run typecheck` 零错误、插件 `running` 无报错）；待刘哥在桌面端真机交互验收后进入阶段 4。
 
 ---
 

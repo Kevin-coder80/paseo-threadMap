@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/paseo-threadMap/') && !context.parentURL.includes('/node_modules/')) return nextResolve(specifier.slice(0, -3) + '.ts', context);
   return nextResolve(specifier, context);
 } });
-const { workspaceDataDir, readPreviewIndex, writePreviewIndex, emptyL1MetaStore } = await import('../server/storage.ts');
+const { workspaceDataDir, readPreviewIndex, writePreviewIndex, emptyL1MetaStore, FileL1MetaStore } = await import('../server/storage.ts');
 
 test('L2 atomic write, permissions, isolated paths and corrupt-file fallback', async () => {
   const root = await mkdtemp(join(tmpdir(), 'threadmap-'));
@@ -52,6 +52,46 @@ test('graph priority, archive filter, three sessions, paging and unknown parent'
     const older=await loadOlderTurns({workspaceId:'w',agentId:'a',cursor:g.sessions[1].olderCursor,limit:10},m.ctx,{baseDir:root}); assert.equal(older.cards.length,1); assert.equal(older.hasOlder,false);
     await assert.rejects(loadOlderTurns({workspaceId:'w',agentId:'missing',cursor:{epoch:'epoch-1',seq:3},limit:10},m.ctx,{baseDir:root}),{code:'HISTORY_UNAVAILABLE'});
   } finally {await rm(root,{recursive:true,force:true});}
+});
+test('single agent graph fetches only its timeline and outgoing branch edges', async () => {
+ const root=await mkdtemp(join(tmpdir(),'tm-')); try {
+  const m=mock(); let lists=0; m.ctx.paseo.agents.list=async()=>{ lists++; throw Error('must not list agents'); };
+  const outgoing={edgeId:'out',kind:'branch',fromCardId:'source',toCardId:'child',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
+  const incoming={...outgoing,edgeId:'in',fromAgentId:'b',toAgentId:'a'};
+  const l1={read:async()=>({layout:{positions:{},collapsedCardIds:[]},camera:null,branchEdges:[outgoing,incoming],metaRevision:0,metaHealth:'ok'})};
+  const g=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root,l1});
+  assert.equal(lists,0); assert.deepEqual(m.calls.map(c=>c[0]),['a','a']); assert.deepEqual(g.sessions.map(s=>s.agentId),['a']); assert.ok(g.cards.every(c=>c.agentId==='a')); assert.deepEqual(g.edges.filter(e=>e.kind==='branch'),[outgoing]); assert.ok(g.edges.every(e=>e.kind==='branch'||e.kind==='sequential'));
+  const other=await getWorkspaceGraph({workspaceId:'other',agentId:'a'},m.ctx,{baseDir:root,l1}); assert.equal(other.cards.length,0); assert.equal(m.calls.length,2);
+ } finally {await rm(root,{recursive:true,force:true});}
+});
+test('single agent reads scoped layout but retains workspace branch lineage',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'tm-')); try {
+  const m=mock(), store=new FileL1MetaStore(root);
+  const edge={edgeId:'e',kind:'branch',fromCardId:'source',toCardId:'child',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
+  await store.savePatch('host','w',0,{positions:{legacy:{x:9,y:9}},camera:{x:9,y:9,zoom:1}}); await store.addBranchEdge('host','w',edge);
+  await store.savePatch('host','w',0,{positions:{own:{x:1,y:2}},camera:{x:3,y:4,zoom:0.5}},'a');
+  const graph=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root});
+  assert.deepEqual(graph.layout.positions,{own:{x:1,y:2}}); assert.deepEqual(graph.camera,{x:3,y:4,zoom:0.5}); assert.equal(graph.metaRevision,1); assert.deepEqual(graph.edges.filter(e=>e.kind==='branch'),[edge]);
+ } finally {await rm(root,{recursive:true,force:true});}
+});
+test('single agent reads and deduplicates all pages before projecting consecutive turns',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'tm-')); try {
+  const m=mock(); m.pages.a=Array.from({length:450},(_,i)=>entry(i+1,i%2?'assistant_message':'user_message',{text:`内容${i+1}`}));
+  const original=m.ctx.paseo.agents.ref; m.ctx.paseo.agents.ref=id=>{const ref=original(id); ref.timeline.refetch=async o=>{ m.calls.push([id,o]); const all=m.pages[id], end=o.direction==='tail'?all.length:o.cursor.seq; const start=Math.max(0,end-200); const rows=all.slice(start,end); return {epoch:'epoch-1',entries:rows,error:null,gap:false,staleCursor:false,reset:false,hasOlder:start>0,startCursor:rows.length?{epoch:'epoch-1',seq:rows[0].seqStart}:null}; }; return ref;};
+  const graph=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root});
+  assert.equal(m.calls.length,3); assert.ok(m.calls.every(([id,o])=>id==='a'&&o.limit===200)); assert.equal(graph.cards.length,225); assert.deepEqual(graph.cards.map(c=>c.displayOrder),Array.from({length:225},(_,i)=>i)); assert.equal(graph.cards[0].seqStart,1); assert.equal(graph.cards.at(-1).seqEnd,450); assert.equal(graph.edges.filter(e=>e.kind==='sequential').length,224); assert.equal(graph.sessions[0].hasOlderHistory,false);
+ } finally {await rm(root,{recursive:true,force:true});}
+});
+test('single agent pagination stops at 25 pages and exposes the remaining cursor',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'tm-')); try {
+  const m=mock(); const original=m.ctx.paseo.agents.ref; m.ctx.paseo.agents.ref=id=>{const ref=original(id); ref.timeline.refetch=async o=>{m.calls.push([id,o]); const start=o.direction==='tail'?5001:o.cursor.seq-200; return {epoch:'epoch-1',entries:[entry(start,'user_message',{text:'内容'},`t${start}`)],error:null,gap:false,staleCursor:false,reset:false,hasOlder:true,startCursor:{epoch:'epoch-1',seq:start}};}; return ref;};
+  const g=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root}); assert.equal(m.calls.length,25); assert.equal(g.sessions[0].hasOlderHistory,true); assert.equal(g.sessions[0].olderCursor.seq,201); assert.equal(g.cards.length,25);
+ } finally {await rm(root,{recursive:true,force:true});}
+});
+test('single agent pagination rejects changing epochs and stalled cursors',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'tm-')); try {
+  for(const failure of ['epoch','cursor']) { const m=mock(), original=m.ctx.paseo.agents.ref; m.ctx.paseo.agents.ref=id=>{const ref=original(id); ref.timeline.refetch=async o=>{const first=o.direction==='tail'; return {epoch:!first&&failure==='epoch'?'other':'epoch-1',entries:[entry(first?10:9,'user_message',{text:'内容'})],error:null,gap:false,staleCursor:false,reset:false,hasOlder:true,startCursor:{epoch:'epoch-1',seq:first?10:failure==='cursor'?10:9}};};return ref;}; await assert.rejects(getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root}),{code:'HISTORY_UNAVAILABLE'}); }
+ } finally {await rm(root,{recursive:true,force:true});}
 });
 test('wholeTurns unsupported fallback and abort',async()=>{
  const root=await mkdtemp(join(tmpdir(),'tm-')); try {const m=mock(), original=m.ctx.paseo.agents.ref; m.ctx.paseo.agents.ref=id=>{const ref=original(id), f=ref.timeline.refetch; ref.timeline.refetch=async o=>{if(o.wholeTurns) throw Error('wholeTurns unsupported'); return f(o);};return ref;};

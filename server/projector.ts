@@ -58,7 +58,7 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     }
   }
 
-  const cards: TurnCard[] = groups.map((group, index) => {
+  const cards: TurnCard[] = groups.flatMap((group, index): TurnCard[] => {
     const first = group[0];
     const turnId = first.turnId || null;
     const cardId = `${options.agentId}:${options.epoch}:${turnId ? `tid:${turnId}` : `seq:${first.seqStart}`}`;
@@ -81,20 +81,22 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     const assistantPreview = withinBytes(preview(assistantText, 320), 2048 - Buffer.byteLength(userPreview, "utf8"));
     const explicitStatus = options.turnStatuses?.get(cardId);
     const hasError = group.some(e => e.item.type === "error");
+    const hasRichContent = group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type) || (e.item.type === "user_message" && !!e.item.images?.length));
+    if (!userText.trim() && !assistantText.trim() && statuses.length === 0 && !hasError && !hasRichContent) return [];
     const turnStatus: TurnStatus = explicitStatus === "failed" || (hasError && !assistantText.trim()) ? "failed"
       : explicitStatus === "canceled" || explicitStatus === "interrupted" ? explicitStatus
       : toolStatus === "running" || (!!turnId && options.activeTurnId === turnId) ? "streaming"
       : explicitStatus ?? "completed";
-    return {
+    return [{
       cardId, agentId: options.agentId, epoch: options.epoch,
       anchorKind: turnId ? "provider_turn_id" : "entry_seq_start", providerTurnId: turnId,
       seqStart: first.seqStart, seqEnd: group.reduce((end, e) => Math.max(end, e.seqEnd), first.seqEnd), displayOrder: index,
       userPreview, assistantPreview, modelId, modelScope,
       toolCallCount: statuses.length, toolCountPartial: !!options.hasOlder && index === 0, toolStatus, turnStatus,
       sourceKind: group.some(e => e.item.type === "user_message") ? "user" : "uncertain",
-      hasRichContent: group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type) || (e.item.type === "user_message" && !!e.item.images?.length)),
-    };
-  });
+      hasRichContent,
+    }];
+  }).map((card, index) => ({ ...card, displayOrder: index }));
   const edges: GraphEdge[] = cards.slice(1).map((card, i) => ({
     edgeId: `seq:${cards[i].cardId}->${card.cardId}`, kind: "sequential",
     fromCardId: cards[i].cardId, toCardId: card.cardId,
