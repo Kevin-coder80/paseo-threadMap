@@ -1,10 +1,17 @@
 import type { BranchDraft } from "./branchFlow";
 
+export const DEFAULT_QUICK_WORDS: readonly string[] = ["展开说明", "举例", "通俗易懂", "对比解释"];
+export function appendQuickWord(prompt: string, word: string): string { return prompt ? `${prompt}${/\s$/.test(prompt) ? "" : " "}${word}` : word; }
+
 export class DraftStore {
   private followUps = new Map<string, string>();
   private branches = new Map<string, string>();
   private branchOptions = new Map<string, BranchDraft>();
   private sending = new Set<string>();
+  private customQuickWords: string[] = [];
+  getCustomQuickWords(): string[] { return [...this.customQuickWords]; }
+  addQuickWord(value: string): void { const word = value.trim(); if (word && !this.customQuickWords.includes(word) && !DEFAULT_QUICK_WORDS.includes(word)) { this.customQuickWords.push(word); this.notify(); } }
+  removeQuickWord(value: string): void { this.customQuickWords = this.customQuickWords.filter(word => word !== value); this.notify(); }
   private listeners = new Set<() => void>();
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private notify(): void { for (const listener of this.listeners) listener(); }

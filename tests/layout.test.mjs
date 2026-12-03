@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeCollapsedState, computeFocusedAgentIds, computeTreeLayout, placeNewCards, computeFitCamera, computeWrappedRowLayout, placeNewWrappedCards } from '../shared/layout.ts';
+import { computeCollapsedState, computeFocusedAgentIds, computeTreeLayout, placeNewCards, computeFitCamera, computeWrappedRowLayout, placeNewWrappedCards, computeHorizontalTreeLayout, placeNewTreeCards, DEFAULT_CARD_WIDTH, DEFAULT_CARD_HEIGHT } from '../shared/layout.ts';
 
 const card = (cardId, agentId, displayOrder) => ({ cardId, agentId, displayOrder });
 const edge = (kind, fromCardId, toCardId, fromAgentId, toAgentId) => ({ kind, fromCardId, toCardId, fromAgentId, toAgentId });
@@ -36,7 +36,7 @@ const noOverlap = positions => {
   const ps = Object.values(positions);
   for (let i=0;i<ps.length;i++) for(let j=i+1;j<ps.length;j++) {
     const a=ps[i], b=ps[j];
-    assert.ok(a.x+280<=b.x || b.x+280<=a.x || a.y+156<=b.y || b.y+156<=a.y, `overlap ${JSON.stringify([a,b])}`);
+    assert.ok(a.x+DEFAULT_CARD_WIDTH<=b.x || b.x+DEFAULT_CARD_WIDTH<=a.x || a.y+DEFAULT_CARD_HEIGHT<=b.y || b.y+DEFAULT_CARD_HEIGHT<=a.y, `overlap ${JSON.stringify([a,b])}`);
   }
 };
 
@@ -78,10 +78,19 @@ test('new cards never move existing positions and avoid occupied rectangles rega
 test('wrapped layout orders five cards per row and retains hidden positions', () => {
   const input = Array.from({length: 7}, (_, i) => ({cardId: `c${i}`, agentId:'a', displayOrder:i, seqStart:i})).reverse();
   const positions=computeWrappedRowLayout(input);
-  assert.deepEqual(positions.c0,{x:0,y:0}); assert.deepEqual(positions.c4,{x:1408,y:0}); assert.deepEqual(positions.c5,{x:0,y:220}); assert.deepEqual(positions.c6,{x:352,y:220});
+  assert.deepEqual(positions.c0,{x:0,y:0}); assert.deepEqual(positions.c4,{x:1568,y:0}); assert.deepEqual(positions.c5,{x:0,y:304}); assert.deepEqual(positions.c6,{x:392,y:304});
   const old={c2:{x:900,y:900}}, visible=new Set(input.filter(c=>c.cardId!=='c2').map(c=>c.cardId));
   assert.deepEqual(computeWrappedRowLayout(input,{existingPositions:old,visibleCardIds:visible}).c2,old.c2);
-  const appended=placeNewWrappedCards(computeWrappedRowLayout(input.filter(c=>c.displayOrder<5)),input); assert.deepEqual(appended.c5,{x:0,y:220});
+  const appended=placeNewWrappedCards(computeWrappedRowLayout(input.filter(c=>c.displayOrder<5)),input); assert.deepEqual(appended.c5,{x:0,y:304});
+});
+
+test('horizontal subtrees and newly placed branch cards start in the next column', () => {
+  const layout=computeHorizontalTreeLayout(cards,edges,{rootAgentId:'a'});
+  assert.equal(layout.b1.x,layout.a1.x+400); assert.equal(layout.c1.x,layout.b1.x+400); assert.equal(layout.d1.x,layout.a2.x+400);
+  assert.ok(layout.b1.y>layout.a1.y);assert.equal(layout.b2.x,layout.b1.x+400);
+  const moved={a1:{x:100,y:200},a2:{x:500,y:200},obstacle:{x:500,y:504}};
+  const added=placeNewTreeCards(moved,[card('a1','a',1),card('a2','a',2),card('b1','b',1)],[edge('branch','a1','b1','a','b')],'a');
+  assert.deepEqual(added.b1,{x:500,y:808});assert.deepEqual(added.a1,moved.a1);
 });
 
 test('fit camera centers card bounds, respects padding and zoom limits, and handles empty view', () => {
@@ -89,8 +98,8 @@ test('fit camera centers card bounds, respects padding and zoom limits, and hand
   const camera = computeFitCamera({a:{x:0,y:0},b:{x:400,y:200}}, {width:800,height:600}, {padding:40});
   assert.ok(camera.zoom >= 0.2 && camera.zoom <= 1.5);
   assert.ok(camera.x >= 40 - 1e-9 && camera.y >= 40 - 1e-9);
-  assert.ok(camera.x + 680 * camera.zoom <= 760 + 1e-9);
-  assert.ok(camera.y + 356 * camera.zoom <= 560 + 1e-9);
+  assert.ok(camera.x + (400 + DEFAULT_CARD_WIDTH) * camera.zoom <= 760 + 1e-9);
+  assert.ok(camera.y + (200 + DEFAULT_CARD_HEIGHT) * camera.zoom <= 560 + 1e-9);
   assert.equal(computeFitCamera({a:{x:0,y:0}}, {width:10000,height:10000}).zoom,1.5);
   assert.equal(computeFitCamera({a:{x:0,y:0},b:{x:10000,y:10000}}, {width:200,height:200}).zoom,0.2);
 });

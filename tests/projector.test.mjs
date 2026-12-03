@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectTimeline } from '../server/projector.ts';
+import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/paseo-threadMap/') && !context.parentURL.includes('/node_modules/')) return nextResolve(specifier.slice(0, -3) + '.ts', context);
+  return nextResolve(specifier, context);
+} });
+const { projectTimeline } = await import('../server/projector.ts');
 import { TurnCardSchema, GraphEdgeSchema } from '../shared/models.ts';
 
 const e = (seq, type, fields = {}, turnId) => ({seqStart: seq, seqEnd: seq, ...(turnId ? {turnId} : {}), item: {type, ...fields}});
@@ -62,13 +67,13 @@ test('Unicode safe bounded previews and markdown cleanup', () => {
   assert.ok(Buffer.byteLength(card.userPreview + card.assistantPreview) <= 2048);
 });
 
-test('orphan, error, rich content and explicit lifecycle turns remain visible', () => {
-  const entries = [e(1,'plugin',{},'p'),e(2,'user_message',{text:'',images:[{}]},'i'),e(3,'error',{},'err'),e(4,'assistant_message',{text:'partial'},'f'),e(5,'error',{},'f'),e(6,'todo',{},'c'),e(7,'compaction',{},'d')];
+test('image, error, rich content and explicit lifecycle turns remain visible while standalone metadata groups are dropped', () => {
+  const entries = [e(1,'plugin',{},'p'),e(2,'user_message',{text:'',images:[{}]},'i'),e(3,'error',{},'err'),e(4,'assistant_message',{text:'partial'},'f'),e(5,'error',{},'f'),e(6,'assistant_message',{text:'with todo'},'c'),e(7,'todo',{},'c'),e(8,'assistant_message',{text:'with compact'},'d'),e(9,'compaction',{},'d')];
   const turnStatuses = new Map([['agent:2:tid:f','failed'],['agent:2:tid:c','canceled'],['agent:2:tid:d','interrupted']]);
   const cards = run(entries,{turnStatuses}).cards;
-  assert.deepEqual(cards.map(c => c.turnStatus),['completed','completed','failed','failed','canceled','interrupted']);
-  assert.deepEqual(cards.map(c => c.hasRichContent),[true,true,false,false,true,true]);
-  assert.equal(cards[0].sourceKind,'uncertain'); assert.equal(cards[1].sourceKind,'user');
-  const orphan = run([e(1,'plugin'),e(2,'user_message',{text:'真实问题'}),e(3,'assistant_message',{text:'ok'})]).cards;
-  assert.equal(orphan.length,2); assert.equal(orphan[0].cardId,'agent:2:seq:1'); assert.equal(orphan[1].cardId,'agent:2:seq:2');
+  assert.deepEqual(cards.map(c => c.turnStatus),['completed','failed','failed','canceled','interrupted']);
+  assert.deepEqual(cards.map(c => c.hasRichContent),[true,false,false,true,true]);
+  assert.equal(cards[0].sourceKind,'user');
+  const filtered = run([e(1,'plugin'),e(2,'todo'),e(3,'compaction'),e(4,'user_message',{text:'真实问题'}),e(5,'assistant_message',{text:'ok'})]).cards;
+  assert.equal(filtered.length,1); assert.equal(filtered[0].cardId,'agent:2:seq:4');
 });

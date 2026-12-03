@@ -22,11 +22,11 @@ export const LayoutStateSchema = z.object({
 export const IndexingProgressSchema = z.object({ completed: count, total: count, status: z.enum(["idle", "indexing", "completed", "canceled", "failed"]) });
 export const SessionGroupSchema = z.object({
   agentId: id, title: z.string(), providerId: id, currentModelId: z.string().nullable(),
-  lifecycleStatus: z.string(), isArchived: z.boolean(), hasUnknownParent: z.boolean(), hostParentAgentId: id.nullable(),
+  lifecycleStatus: z.string(), isArchived: z.boolean(), hasPendingPermission: z.boolean().optional(), hasUnknownParent: z.boolean(), hostParentAgentId: id.nullable(),
   hasOlderHistory: z.boolean(), olderCursor: TimelineCursorSchema.nullable(),
 });
 export const TurnCardSchema = z.object({
-  cardId: id, agentId: id, anchorKind: z.enum(["provider_turn_id", "entry_seq_start"]), providerTurnId: id.nullable(),
+  cardId: id, agentId: id, anchorKind: z.enum(["provider_turn_id", "entry_seq_start", "seq_fallback"]), providerTurnId: id.nullable(),
   epoch: id, seqStart: count, seqEnd: count, displayOrder: count,
   userPreview: z.string(), assistantPreview: z.string(), modelId: z.string().nullable(), modelScope: ModelScopeSchema,
   toolCallCount: count, toolCountPartial: z.boolean(), toolStatus: ToolStatusSchema, turnStatus: TurnStatusSchema,

@@ -1,12 +1,16 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getGraphRpc, loadOlderTurnsRpc, getTurnDetailRpc, saveLayoutRpc, recoverMetaRpc, sendFollowUpRpc, previewBranchRpc, createBranchRpc, recoverBranchRpc } from "./shared/contracts";
+import { getGraphRpc, loadOlderTurnsRpc, getTurnDetailRpc, saveLayoutRpc, recoverMetaRpc, sendFollowUpRpc, previewBranchRpc, createBranchRpc, recoverBranchRpc, watchWorkspaceSubscription } from "./shared/contracts";
 import { getWorkspaceGraph, loadOlderTurns } from "./server/index-loader";
 import { detailCache, getTurnDetail } from "./server/detail-loader";
 import { fileL1MetaStore } from "./server/storage";
 import { followUpService } from "./server/followup";
 import { createBranch, previewBranch, recoverBranch } from "./server/branch-orchestrator";
+import { SyncManager } from "./server/sync-manager";
 
 export default function contribute(server: PluginServerContext) {
+  const syncManager = new SyncManager();
+  syncManager.attachHooks(server);
+  server.handle(watchWorkspaceSubscription, (input, ctx) => { syncManager.subscribe(input, ctx); });
   server.handle(createBranchRpc, (input, ctx) => createBranch(input, ctx));
   server.handle(recoverBranchRpc, (input, ctx) => recoverBranch(input, ctx));
   server.handle(previewBranchRpc, (input, ctx) => previewBranch(input, ctx));
@@ -28,5 +32,5 @@ export default function contribute(server: PluginServerContext) {
     if (!workspace || workspace.id !== input.workspaceId) throw new Error("Workspace unavailable");
     return input.action === "restore_backup" ? fileL1MetaStore.restoreLatestBackup(hostId, input.workspaceId, input.agentId) : fileL1MetaStore.resetMeta(hostId, input.workspaceId, input.agentId);
   });
-  return () => { detailCache.clear(); };
+  return async () => { await syncManager.dispose(); detailCache.clear(); };
 }

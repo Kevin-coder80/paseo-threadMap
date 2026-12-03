@@ -2,6 +2,7 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { GraphEdge, SessionGroup, TimelineCursor, TurnCard } from "../shared/models.js";
 import { projectTimeline } from "./projector.js";
+import { collectBranchTreeAgentIds } from "../shared/layout.js";
 import { FileL1MetaStore, fileL1MetaStore, readPreviewIndex, writePreviewIndex } from "./storage.js";
 import type { L1MetaStore } from "./storage.js";
 
@@ -57,13 +58,21 @@ function unavailable(): Error & { code: string } { return Object.assign(new Erro
 export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: string; includeArchived?: boolean; priorityAgentId?: string }, ctx: Context, deps: ReadDeps = {}) {
   const hostId = (await ctx.paseo.hosts.list()).self.serverId;
   check(deps.signal);
-  const agents = input.agentId
-    ? [await ctx.paseo.agents.ref(input.agentId).refresh()].flatMap(result => result?.agent ? [result.agent] : []).filter(a => a.workspaceId === input.workspaceId)
-    : (await listAgents(ctx, !!input.includeArchived, deps.signal)).filter(a => a.workspaceId === input.workspaceId && (input.includeArchived || !a.archivedAt));
-  agents.sort((a, b) => Number(b.id === input.priorityAgentId) - Number(a.id === input.priorityAgentId) || b.updatedAt.localeCompare(a.updatedAt));
   const store = deps.l1 ?? (deps.baseDir ? new FileL1MetaStore(deps.baseDir) : fileL1MetaStore);
   const [index, meta, lineage] = await Promise.all([readPreviewIndex(hostId, input.workspaceId, deps.baseDir), store.read(hostId, input.workspaceId, input.agentId), input.agentId ? store.read(hostId, input.workspaceId) : Promise.resolve(null)]);
   const branchEdges = lineage?.branchEdges ?? meta.branchEdges;
+  const treeAgentIds = input.agentId ? collectBranchTreeAgentIds(input.agentId, branchEdges) : null;
+  const agents: Agent[] = [];
+  if (treeAgentIds) {
+    for (const id of treeAgentIds) {
+      try {
+        check(deps.signal);
+        const agent = (await ctx.paseo.agents.ref(id).refresh())?.agent;
+        if (agent && agent.workspaceId === input.workspaceId && (id === input.agentId || input.includeArchived || !agent.archivedAt)) agents.push(agent);
+      } catch (error) { check(deps.signal); if (id === input.agentId) throw error; }
+    }
+  } else agents.push(...(await listAgents(ctx, !!input.includeArchived, deps.signal)).filter(a => a.workspaceId === input.workspaceId && (input.includeArchived || !a.archivedAt)));
+  agents.sort((a, b) => Number(b.id === input.priorityAgentId) - Number(a.id === input.priorityAgentId) || b.updatedAt.localeCompare(a.updatedAt));
   const old = new Map((index?.cards ?? []).map(c => [c.cardId, c]));
   const results: Array<{ session: SessionGroup; cards: TurnCard[]; edges: GraphEdge[] }> = new Array(agents.length);
   let next = 0;
@@ -71,6 +80,7 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
     while (true) {
       check(deps.signal); const i = next++; if (i >= agents.length) return;
       const agent = agents[i];
+      try {
       const tail = await fetchPage(ctx, agent.id, { direction: "tail", limit: input.agentId ? 200 : 20, projection: "projected" }, deps.signal);
       if (tail.error || tail.gap || tail.staleCursor) throw unavailable();
       let earliest = tail;
@@ -90,16 +100,26 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
       const parent = parentOf(agent);
       const model = agent.runtimeInfo?.model ?? agent.model ?? null;
       const projection = projectTimeline({ agentId: agent.id, epoch: tail.epoch, entries: [...entries.values()].sort((a, b) => a.seqStart - b.seqStart || a.seqEnd - b.seqEnd), hasOlder: earliest.hasOlder, isLatestTurn: true, sessionCurrentModelId: model, existingCards: old, activeTurnId: agent.activeTurn?.turnId });
-      results[i] = { ...projection, session: { agentId: agent.id, title: agent.title ?? "", providerId: agent.provider, currentModelId: model, lifecycleStatus: agent.status, isArchived: !!agent.archivedAt, hasUnknownParent: !!parent && !branchEdges.some(e => e.kind === "branch" && e.toAgentId === agent.id), hostParentAgentId: parent, hasOlderHistory: earliest.hasOlder, olderCursor: earliest.hasOlder ? earliest.startCursor : null } };
+      results[i] = { ...projection, session: { agentId: agent.id, title: agent.title ?? "", providerId: agent.provider, currentModelId: model, lifecycleStatus: agent.status, isArchived: !!agent.archivedAt, hasPendingPermission: !!agent.pendingPermissions?.length, hasUnknownParent: !!parent && !branchEdges.some(e => e.kind === "branch" && e.toAgentId === agent.id), hostParentAgentId: parent, hasOlderHistory: earliest.hasOlder, olderCursor: earliest.hasOlder ? earliest.startCursor : null } };
+      } catch (error) { check(deps.signal); if (!input.agentId || agent.id === input.agentId) throw error; }
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, agents.length) }, () => worker())); check(deps.signal);
-  const cards = results.flatMap(r => r.cards);
-  const edges = [...results.flatMap(r => r.edges), ...branchEdges.filter(e => !input.agentId || (e.kind === "branch" && e.fromAgentId === input.agentId))];
-  for (const { session } of results) if (!input.agentId && session.hasUnknownParent && session.hostParentAgentId) edges.push({ edgeId: `parent:${session.hostParentAgentId}->${session.agentId}`, kind: "session_parent_unknown_turn", fromAgentId: session.hostParentAgentId, toAgentId: session.agentId, evidenceSource: "host_parent" });
+  const loaded = results.filter(Boolean);
+  const cards = loaded.flatMap(r => r.cards);
+  if (input.agentId) for (const { session, cards: projected } of loaded) {
+    if (session.agentId === input.agentId || projected.length || !branchEdges.some(e => e.kind === "branch" && e.toAgentId === session.agentId)) continue;
+    cards.push({ cardId: `${session.agentId}:root`, agentId: session.agentId, anchorKind: "seq_fallback", providerTurnId: null, epoch: "pending", seqStart: 0, seqEnd: 0, displayOrder: 0, userPreview: session.title || "新分支", assistantPreview: "", modelId: session.currentModelId, modelScope: session.currentModelId ? "session_current" : "unknown", toolCallCount: 0, toolCountPartial: false, toolStatus: "idle", turnStatus: session.lifecycleStatus === "error" ? "failed" : "streaming", sourceKind: "user", hasRichContent: false });
+  }
+  const edges = [...loaded.flatMap(r => r.edges), ...branchEdges.filter(e => !treeAgentIds || (e.kind === "branch" && treeAgentIds.has(e.fromAgentId) && treeAgentIds.has(e.toAgentId))).map(e => {
+    if (e.kind !== "branch") return e;
+    const first = cards.filter(c => c.agentId === e.toAgentId).sort((a, b) => a.displayOrder - b.displayOrder || a.seqStart - b.seqStart)[0];
+    return first ? { ...e, toCardId: first.cardId } : e;
+  })];
+  for (const { session } of loaded) if (!input.agentId && session.hasUnknownParent && session.hostParentAgentId) edges.push({ edgeId: `parent:${session.hostParentAgentId}->${session.agentId}`, kind: "session_parent_unknown_turn", fromAgentId: session.hostParentAgentId, toAgentId: session.agentId, evidenceSource: "host_parent" });
   const combined = new Map(old); for (const card of cards) combined.set(card.cardId, card);
   try { await writePreviewIndex(hostId, input.workspaceId, { schemaVersion: 1, cards: [...combined.values()] }, deps.baseDir); } catch { console.warn("ThreadMap preview index write failed"); }
-  return { hostId, workspaceId: input.workspaceId, schemaVersion: 1, metaRevision: meta.metaRevision, metaHealth: meta.metaHealth, sessions: results.map(r => r.session), cards, edges, layout: meta.layout, camera: meta.camera, indexingProgress: { completed: agents.length, total: agents.length, status: "completed" as const } };
+  return { hostId, workspaceId: input.workspaceId, schemaVersion: 1, metaRevision: meta.metaRevision, metaHealth: meta.metaHealth, sessions: loaded.map(r => r.session), cards, edges, layout: meta.layout, camera: meta.camera, indexingProgress: { completed: agents.length, total: agents.length, status: "completed" as const } };
 }
 export async function loadOlderTurns(input: { workspaceId: string; agentId: string; cursor: TimelineCursor; limit: number }, ctx: Context, deps: ReadDeps = {}) {
   const agents = await listAgents(ctx, true, deps.signal);

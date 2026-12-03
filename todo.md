@@ -235,36 +235,90 @@
 > 前置条件：阶段 2 与阶段 3 均完成。  
 > 目标：补齐实时增量同步、断线重连、资源释放、性能验证及刘哥真实任务终验。
 
-- [ ] **4.1 实现服务端共享订阅池、Hooks 观察器与实时推送**
+- [x] **4.1 实现服务端共享订阅池、Hooks 观察器与实时推送**
   - **模块范围**：`server/sync-manager.ts`、`index.server.ts`
   - **工作内容**：为每个活跃工作区维护共享 `WorkspaceWatcher`（复用宿主目录与 Timeline 订阅，await `unsubscribe.ready`），接入 `agent.create.after`、`agent.turn.before/after`、`agent.archive.after`、`agent.permission.before/after` Hooks；严格按 `turn_completed`/`turn_failed`/`turn_canceled` 判定轮次完成（不以 `idle` 误判）；节流（250~400ms）推送 `threadmap.watchWorkspace` 增量事件。
   - **设计依据**：§6.2、§7.2
   - **完成标准**：新轮次、取消、权限等待、错误状态在本地目标 2 秒内反映到画布。
+  - **核验记录**：`server/sync-manager.ts` 与 `index.server.ts` 一次过审；实现共享 `WorkspaceWatcher`（按工作区复用、宽限释放、await `ready` 后清理、`detailCache` 清理）、6 项 Hooks 路由、节流合并与按 `agentId` 过滤，严格不以 `idle` 误判轮次完成；插件 `running` 无报错。
 
-- [ ] **4.2 实现 `epoch` 替换、`rewind` 淘汰与断线重连补拉去重**
+- [x] **4.2 实现 `epoch` 替换、`rewind` 淘汰与断线重连补拉去重**
   - **模块范围**：`server/sync-manager.ts`、`server/projector.ts`
   - **工作内容**：处理 `replacement`（重建该 Agent 投影并尽力迁移锚点坐标）与 `rewind`/`retirements`（淘汰失效区间）；收到 `subscription_restored` 时不清空画布，按保存的 `{ epoch, seq }` 调用 `refetch({ direction: "after" })` 分页补拉，期间缓冲 live 事件按 `(epoch, seq)` 排序合并去重。
   - **设计依据**：§6.3
   - **完成标准**：模拟断网重连与重复事件投递，画布不清空且零重复卡片。
+  - **核验记录**：`server/projector.ts`（保守锚点坐标迁移纯函数）与 `server/sync-manager.ts`（`replacement` 触发 `agent_epoch_reset`、`rewind` 精准推送 `turn_retire`、`subscription_restored` 游标分页补拉与缓冲去重）一次过审；`tests/sync-manager.test.mjs` 新增 10 项单测全过（累计 110/110），`npm run typecheck` 零错误。
 
-- [ ] **4.3 实现选区保护、折叠区静默提示与关闭资源释放**
+- [x] **4.3 实现选区保护、折叠区静默提示与关闭资源释放**
   - **模块范围**：`client/hooks/useWorkspaceSubscription.ts`、`client/components/DetailDrawer.tsx`、`server/sync-manager.ts`
   - **工作内容**：确保新消息到达不移动镜头、不自动展开已折叠分支（仅更新父卡隐藏数与“有更新”圆点）、不打断详情区正在进行的文本选区（Selection）；关闭面板或切离工作区超过宽限期后，客户端释放订阅与正文 LRU，服务端引用计数归零后释放底层订阅与大正文缓存，重开按游标补拉。
   - **设计依据**：§6.2、§6.4、§9.2
   - **完成标准**：验证折叠区收新消息只提示不展开；划选正文时收流式消息选区不断；关闭面板后不再持续拉取整段历史。
+  - **核验记录**：`useWorkspaceSubscription.ts`、`client/state/liveSync.ts`、`client/web.ts`（`observeTextSelection`/`hasActiveTextSelection`）与 `DetailDrawer.tsx` 一次过审；实现折叠区静默提示、划选正文缓冲保护、关闭/切作用域取消订阅并清理缓存；新增 `tests/live-sync-ui.test.mjs` 与 `web.ts` 选区单测全过（累计 116/116）。
 
-- [ ] **4.4 实现原生会话双向联动与跳转**
+- [x] **4.4 实现原生会话双向联动与跳转**
   - **模块范围**：`client/components/TurnCardNode.tsx`、`client/components/DetailDrawer.tsx`
   - **工作内容**：卡片与详情提供「打开原生会话」（及权限等待态「去原生审批」）按钮调用 `navigation.openAgent`；监听宿主侧当前会话与归档变更，仅更新画布「原生当前会话」徽标与归档显隐，默认不抢占阅读选中卡片与镜头。
   - **设计依据**：§9.4、§11.2
   - **完成标准**：双向跳转与归档状态同步准确；原生切会话不抢占用户在地图上的当前阅读焦点。
+  - **核验记录**：已接入 `hasPendingPermission` 与 `isArchived` 实时徽标、卡片与详情提供「去原生审批 / 打开原生会话」一键跳转；归档与状态推送绝不抢占 `selectedCardId` 与 `camera`；静态审计零硬编码色值与非法 DOM 引用，`npm run typecheck` 零错误，插件 `running`。
 
-- [ ] **4.5 全量工程合规审计、异常矩阵与性能压测**
+- [x] **4.5 全量工程合规审计、异常矩阵与性能压测**
   - **工作内容**：执行 `npm run typecheck`、跨端 `rg` 审计；逐项测试 §11.3 异常矩阵（源历史缺失、宿主离线、元数据不可写/损坏、模型不可用、切工作区迟到响应）；构造 1,000 张卡（可见约 100 张）基准场景实测首次可操作耗时（目标 ≤ 2s）、索引耗时（单列）与缩放平移帧率（目标 ≥ 30 FPS）。
   - **设计依据**：§11.1、§11.3、§12.3
   - **完成标准**：合规零违规；所有异常场景不丢草稿、不破坏原生会话；性能实测数据记录归档。
+  - **核验记录**：已完成全量合规审计与千卡压测并归档至 `阶段4-合规审计与性能压测报告.md`；`npm run typecheck` 零错误、122/122 单测通过、AST 客户端白名单/跨端/色值/敏感日志扫描全零违规（并已收紧 `client/composerPills.ts` 错误日志为固定文案）；1,000 轮投影 9.90ms、布局 1.36ms、首次四项计算合计 91.54ms、60 次视口裁剪均耗 0.0272ms；`paseo-plugin.json` 清单已完善，插件 `running` 无报错。
 
-- [ ] **4.6 清单收尾、本地安装验收与刘哥 3 项真实任务终验**
+- [x] **4.6 清单收尾、本地安装验收与刘哥 3 项真实任务终验**
   - **工作内容**：核对 `paseo-plugin.json` 的 `name`/`description`/`requirements.paseo` 完整准确，确认无残留阶段 0 探针与敏感调试日志；安装至本地 Paseo Daemon 并确认 `paseo plugin ls` 状态为 `running`；逐条核验评审 §9.8 全部 7 条追加场景；由刘哥亲自完成 3 项真实任务（① 复杂问题回顾、② 折叠降噪、③ 历史位置新开同/跨模型路线），验证无需口头解释即可完成并清晰识别分支来源与上下文限制；验证卸载插件不删除原生会话。
   - **设计依据**：§12.3、评审 §7、§9.8
   - **完成标准**：全部验收表项签收通过，方可宣告 MVP 完成。
+  - **核验记录**：2026-12-03 刘哥确认 MVP 1.0 结案（`paseo-plugin.json` 清单完整、122/122 单测全过、合规审计零违规、插件 `running`），正式进入阶段 5（MVP 1.1）体验与分支树升级。
+
+---
+
+## 阶段 5（MVP 1.1）：水平主线、分支树原地延展、视觉大升级与划词追问
+
+> 规格依据：[MVP1.1-升级方案与设计规格.md](./MVP1.1-升级方案与设计规格.md)  
+> 画布边界：展示**当前会话主线 + 从任意节点牵出的各级子分支树**，绝不混入工作区其他不相关的独立聊天。  
+> 执行纪律：关联功能复用同一程序员并监控上下文（超 ~60% 换新），独立功能可直接派新程序员；每项须经「实现 + 单测 + 架构师评审」全部通过后方可勾选。
+
+- [x] **5.1 服务端分支树图谱加载与订阅过滤升级**
+  - **模块范围**：`server/index-loader.ts`、`server/sync-manager.ts`、`shared/models.ts`、`tests/`
+  - **工作内容**：将单会话模式下的 `getWorkspaceGraph` 与 `watchWorkspaceSubscription` 扩展为加载「当前会话主线 + 从 L1 血缘递归派生的各级子分支会话与分支边」（防循环引用、排除无关会话、保留归档状态与缺失源提示）；补齐分支树加载与订阅过滤单测。
+  - **设计依据**：MVP1.1 §2、§6 (Step 1)
+  - **完成标准**：打开当前会话脉络图时能完整返回主线与所有子/孙分支卡片及血缘边，且绝不混入工作区其他无关会话。
+  - **核验记录**：`server/index-loader.ts`、`server/sync-manager.ts` 与 `shared/layout.ts`（`collectBranchTreeAgentIds`）评审通过；支持递归收集子/孙分支会话、防环、自动解析分支边 `toCardId` 至首轮真实卡片并排除无关会话与父会话；单测全过。
+
+- [x] **5.2 水平单行主线、向下分支树布局与默认聚焦最新节点**
+  - **模块范围**：`shared/layout.ts`、`client/components/ThreadMapPanel.tsx`、`tests/`
+  - **工作内容**：取消「每行 5 个折行网格」，实现水平单行主线 + 子分支在父节点下方水平向右延展（多分支自上而下自动避让不重叠）的树形布局；更新卡片默认尺寸规格（约 `320 × 240`）；实现「首次打开无已保存镜头时保持 `100%` 缩放并聚焦最右侧最新 2~3 张卡片」的默认镜头算法；补齐布局与默认镜头单测。
+  - **设计依据**：MVP1.1 §3.1、§3.2、§6 (Step 1)
+  - **完成标准**：主线呈水平单行，分支向下向右清晰展开无重叠；首次打开直接以 100% 可读比例对准最新几轮（不再缩成蚂蚁图）。
+  - **核验记录**：`shared/layout.ts`（`computeHorizontalTreeLayout`、`placeNewTreeCards`、`computeFocusLatestCamera`，默认卡片 `320×240`）与 `ThreadMapPanel.tsx` 评审通过；`npm run typecheck` 零错误、122/122 单测全过、静态审计零违规、插件 `running`。
+
+- [x] **5.3 卡片与画布视觉大升级、流向连线与精简工具条**
+  - **模块范围**：`client/components/TurnCardNode.tsx`、`client/components/CanvasView.tsx`、`client/components/CanvasToolbar.tsx`、`client/web.ts`
+  - **工作内容**：升级点阵画布背景（派生自 `theme.colors`）、圆角白/暗卡片 + 柔和阴影 + 顶部居中 `...` 拖拽柄；卡片头部呈现状态圆点 + 粗体提问标题 + `第 N 轮 / 追问 / 分支` 副标题 + 右上角 `工具 N` 胶囊（含工具过程摘要/失败红点）；卡片正文支持截断版基础 Markdown 预览与醒目红字失败原因；底部固定清爽 `详情 / 原生（或去审批）/ 归档（分支节点带确认）` 操作栏；卡片右侧挂圆形 `(-)` 折叠柄与 `(+)` 牵出柄；升级主线水平实线、实体分支向下贝塞尔曲线与精简顶部工具条。
+  - **设计依据**：MVP1.1 §3.1、§4.1、§5
+  - **完成标准**：深浅主题下视觉质感与可读性显著提升，连线流向清晰，静态审计零硬编码色值与非法 DOM 引用。
+  - **核验记录**：`TurnCardNode.tsx`、`CanvasToolbar.tsx`、`CanvasView.tsx`、`ThreadMapPanel.tsx` 与 `client/web.ts` 评审通过；同步落地刘哥要求的「取消整理二级确认（立即水平排布并 100% 聚焦最新节点）」与「定位默认回选中卡/无选中回最新节点」；124/124 单测全过、静态审计零违规、插件 `running`。
+
+- [x] **5.4 画布原地 `(+)` 虚线「新的分支」卡、快捷补充词与递归延展**
+  - **模块范围**：`client/components/InlineBranchCard.tsx`、`client/state/draftStore.ts`、`client/state/branchFlow.ts`、`client/components/ThreadMapPanel.tsx`
+  - **工作内容**：点击任意已完成卡片右侧 `(+)` 在画布下方拉出蓝色虚线连线与虚线边框「新的分支」内联输入卡；内置可自定义增删的快捷补充词胶囊（默认 `展开说明 / 举例 / 通俗易懂 / 对比解释` + `+`）；默认沿用当前会话模型，未超预算且历史完整时支持一键快发，同时内置折叠式「切换 Provider/模型 / 交接范围 / 预算与共享目录预览」面板（超预算/缺口/未验证模型自动展开拦截确认）；复用 MVP 1.0 防重与半失败恢复状态机；发送成功后原地变为实体分支节点，并支持继续追问与再次牵出孙分支。
+  - **设计依据**：MVP1.1 §3.3、§5、§6 (Step 3)
+  - **完成标准**：任意节点点 `(+)` 可原地 1 秒开分支或切换跨模型开分支，发送后实时长成实体分支节点且可继续递归延展，中文 IME 防误发与防重恢复全部有效。
+  - **核验记录**：`InlineBranchCard.tsx`、`ThreadMapPanel.tsx`、`CanvasView.tsx`、`client/web.ts` 一次过审；彻底移除弹层与刘哥划掉的冗余提示/三按钮，改为可拖拽虚线草稿卡 + 虚线贝塞尔连线 + 可编辑快捷词 + 默认沿用当前模型 + 右下角 `✕ / ↑` 一键预览创建与半失败恢复；选中分支卡追问自动指向该分支会话实现递归延展。
+
+- [x] **5.5 右侧详情「划词引用追问 / 划词建分支」**
+  - **模块范围**：`client/web.ts`、`client/components/DetailDrawer.tsx`、`client/components/FollowUpComposer.tsx`、`client/components/ThreadMapPanel.tsx`
+  - **工作内容**：复用 Web 选区监听，在右侧详情抽屉划选正文文本后弹出轻量浮钮「引用追问」（将选中片段带入底部追问输入框）与「划词建分支」（带入原地虚线「新的分支」卡）；保留原有选区防打断保护与跨端安全隔离。
+  - **设计依据**：MVP1.1 §4.2、§6 (Step 4)
+  - **完成标准**：桌面端划选任意回答片段可一键带入追问或新建分支，流式更新期间不打断选区，非 Web 端安全降级。
+  - **核验记录**：`client/web.ts`（`getActiveSelectionText` 千字截断 + 非 Web 安全降级）与 `DetailDrawer.tsx` 评审通过；新增 `tests/inline-branch-and-quote.test.mjs` 全过（累计 132/132），`npm run typecheck` 零错误，静态审计零违规，插件 `running`。
+
+- [ ] **5.6 MVP 1.1 全量单测、合规审计、重载与刘哥桌面端终验**
+  - **工作内容**：运行 `npm run typecheck`、全量 `node --test tests/*.test.mjs`、客户端依赖白名单/跨端/色值/敏感日志静态审计、`paseo plugin reload paseo-threadmap && paseo plugin ls paseo-threadmap`；由刘哥在桌面端实测水平主线、默认聚焦最新节点、清晰流向连线、原地 `(+)` 牵出多级分支树与划词追问，验收签收。
+  - **设计依据**：MVP1.1 §6 (Step 4)
+  - **完成标准**：全部自动化测试与合规审计零报错，刘哥桌面端实测体验满意并签收。

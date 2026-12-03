@@ -1,6 +1,7 @@
 import { Linking, Platform } from "react-native";
 import type { ViewStyle } from "react-native";
 import type { CameraState, CardPosition, GraphEdge } from "../shared/models.js";
+import { DEFAULT_CARD_HEIGHT, DEFAULT_CARD_WIDTH } from "../shared/layout.js";
 
 // DOM surface is deliberately local: tsconfig does not include lib.dom.
 type Listener = (event: WebEvent) => void;
@@ -28,6 +29,44 @@ declare const window: {
 };
 
 type Ref = { current: unknown };
+
+/** Read selection only from the drawer's own document, never from another surface. */
+export function hasActiveTextSelection(containerRef: Ref): boolean {
+  if (Platform.OS !== "web") return false;
+  const container = containerRef.current as { contains(node: unknown): boolean; ownerDocument: { getSelection(): { isCollapsed: boolean; anchorNode: unknown; focusNode: unknown; rangeCount: number; getRangeAt(index: number): { intersectsNode(node: unknown): boolean } } | null } } | null;
+  if (!container?.ownerDocument || typeof container.contains !== "function") return false;
+  const selection = container.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  try { return container.contains(selection.anchorNode) || container.contains(selection.focusNode) || selection.getRangeAt(0).intersectsNode(container); } catch { return false; }
+}
+/** Only quote a selection wholly inside the requested detail surface. */
+export function getActiveSelectionText(containerRef: Ref): string {
+  if (Platform.OS !== "web") return "";
+  const container = containerRef.current as { contains(node: unknown): boolean; ownerDocument?: { getSelection(): { isCollapsed: boolean; anchorNode: unknown; focusNode: unknown; toString(): string } | null } } | null;
+  if (!container?.ownerDocument || typeof container.contains !== "function") return "";
+  const selection = container.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) return "";
+  return selection.toString().trim().slice(0, 1000);
+}
+/** Prevent the browser from discarding a selected quote before a toolbar click fires. */
+export function preserveSelectionOnPress(containerRef: Ref): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const node = containerRef.current as WebNode | null;
+  if (!node?.addEventListener) return () => {};
+  const keep: Listener = event => event.preventDefault();
+  node.addEventListener("mousedown", keep);
+  return () => node.removeEventListener("mousedown", keep);
+}
+export function observeTextSelection(containerRef: Ref, onSelectionChange: (active: boolean) => void): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const container = containerRef.current as { ownerDocument?: { addEventListener(type: string, fn: () => void): void; removeEventListener(type: string, fn: () => void): void } } | null;
+  const doc = container?.ownerDocument;
+  if (!doc) return () => {};
+  const listener = () => onSelectionChange(hasActiveTextSelection(containerRef));
+  doc.addEventListener("selectionchange", listener);
+  return () => doc.removeEventListener("selectionchange", listener);
+}
+
 export type CanvasColors = { accent: string; foregroundMuted: string; border?: string };
 export type CanvasCallbacks = {
   onCameraChange?: (camera: CameraState) => void;
@@ -39,9 +78,10 @@ export type CanvasCallbacks = {
 };
 export type CanvasOptions = { camera?: CameraState; colors?: CanvasColors; sessionPositions?: Readonly<Record<string, CardPosition>> };
 type CardSize = { width: number; height: number };
+export type DraftBranchEdge = { fromCardId: string; toPos: CardPosition; toHeight?: number; fromOffsetY?: number; dashed: true };
 export type CanvasController = {
   setCamera(camera: CameraState): void;
-  renderEdges(edges: readonly GraphEdge[], positions: Readonly<Record<string, CardPosition>>, cardSize: CardSize): void;
+  renderEdges(edges: readonly GraphEdge[], positions: Readonly<Record<string, CardPosition>>, cardSize: CardSize, draftEdge?: DraftBranchEdge): void;
   setTheme(colors: CanvasColors): void;
   getViewportSize(): { width: number; height: number };
   cleanup(): void;
@@ -59,9 +99,23 @@ export function webElevatedStyle(elevated: boolean, accentColor: string) {
   return { boxShadow: `0px 6px 18px ${accentColor}` };
 }
 
+export function webDotGridStyle(dotColor: string): ViewStyle {
+  if (Platform.OS !== "web") return {};
+  return { backgroundImage: `radial-gradient(${dotColor} 1px, transparent 1px)`, backgroundSize: "24px 24px" } as unknown as ViewStyle;
+}
+export function webCardShadowStyle(elevated: boolean, accent: string): ViewStyle {
+  if (Platform.OS !== "web") return {};
+  return { boxShadow: elevated ? `0 8px 24px ${accent}` : `0 3px 12px ${accent}` } as unknown as ViewStyle;
+}
+
 export function webDragHandleStyle() {
   if (Platform.OS !== "web") return {};
   return { cursor: "grab" } as unknown as ViewStyle;
+}
+
+export function webVerticalResizeStyle(): ViewStyle {
+  if (Platform.OS !== "web") return {};
+  return { resize: "vertical", overflow: "auto" } as unknown as ViewStyle;
 }
 
 export async function openExternal(url: string): Promise<void> {
@@ -74,13 +128,8 @@ function zoomAt(camera: CameraState, x: number, y: number, delta: number): Camer
   const ratio = zoom / camera.zoom;
   return { x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, zoom };
 }
-function edgePath(from: CardPosition, to: CardPosition, size: CardSize): string {
-  if (to.y > from.y && to.x <= from.x && to.y >= from.y + size.height) {
-    const x1 = from.x + size.width / 2, y1 = from.y + size.height, x2 = to.x + size.width / 2, y2 = to.y;
-    const middle = (y1 + y2) / 2;
-    return `M ${x1} ${y1} L ${x1} ${middle} L ${x2} ${middle} L ${x2} ${y2}`;
-  }
-  const x1 = from.x + size.width, y1 = from.y + size.height / 2, x2 = to.x, y2 = to.y + size.height / 2;
+function edgePath(from: CardPosition, to: CardPosition, size: CardSize, fromOffsetY = 0): string {
+  const x1 = from.x + size.width, y1 = from.y + size.height / 2 + fromOffsetY, x2 = to.x, y2 = to.y + size.height / 2;
   const bend = Math.max(40, Math.abs(x2 - x1) * 0.5);
   return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
 }
@@ -107,22 +156,25 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   if (!viewport || !world) return noopController();
   const svg = viewport.ownerDocument.createElementNS(svgNamespace, "svg");
   svg.setAttribute("aria-hidden", "true");
-  Object.assign(svg.style, { position: "absolute", left: "0", top: "0", width: "0", height: "0", overflow: "visible", pointerEvents: "none", transformOrigin: "0 0" });
+  Object.assign(svg.style, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", overflow: "visible", pointerEvents: "none" });
+  const edgeGroup = viewport.ownerDocument.createElementNS(svgNamespace, "g");
+  svg.appendChild(edgeGroup);
   viewport.insertBefore(svg, viewport.firstChild);
   const previousTransform = world.style.transform, previousOrigin = world.style.transformOrigin;
   let camera = { ...(options.camera ?? { x: 0, y: 0, zoom: 1 }) };
   let colors = options.colors;
-  let latestEdges: readonly GraphEdge[] = [], latestPositions: Readonly<Record<string, CardPosition>> = {}, latestSize: CardSize = { width: 280, height: 156 };
+  let latestEdges: readonly GraphEdge[] = [], latestPositions: Readonly<Record<string, CardPosition>> = {}, latestSize: CardSize = { width: DEFAULT_CARD_WIDTH, height: DEFAULT_CARD_HEIGHT }, latestDraft: DraftBranchEdge | undefined;
   let disposed = false, space = false, composing = false;
   let drag: { pointerId: number; x: number; y: number; cardId?: string } | null = null;
   const applyCamera = () => {
     const transform = `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
-    world.style.transformOrigin = "0 0"; world.style.transform = transform; svg.style.transform = transform;
+    world.style.transformOrigin = "0 0"; world.style.transform = transform;
+    edgeGroup.setAttribute("transform", `translate(${camera.x} ${camera.y}) scale(${camera.zoom})`);
   };
   const size = () => { const rect = viewport.getBoundingClientRect(); return { width: rect.width, height: rect.height }; };
   const resize = () => { if (!disposed) callbacks.onViewportResize?.(size()); };
   const paint = () => {
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    while (edgeGroup.firstChild) edgeGroup.removeChild(edgeGroup.firstChild);
     if (!colors) return;
     for (const edge of latestEdges) {
       // Unknown-turn relationships are drawn only from caller-supplied session anchors, never guessed from turns.
@@ -130,15 +182,25 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
       const to = edge.kind === "session_parent_unknown_turn" ? options.sessionPositions?.[edge.toAgentId] : latestPositions[edge.toCardId];
       if (!from || !to) continue;
       const path = viewport.ownerDocument.createElementNS(svgNamespace, "path");
-      path.setAttribute("d", edgePath(from, to, latestSize)); path.setAttribute("fill", "none");
+      path.setAttribute("d", edgePath(from, to, latestSize, edge.kind === "branch" ? 36 : 0)); path.setAttribute("fill", "none");
       path.setAttribute("stroke", edge.kind === "branch" ? colors.accent : edge.kind === "sequential" ? colors.foregroundMuted : (colors.border ?? colors.foregroundMuted));
-      path.setAttribute("stroke-width", edge.kind === "sequential" ? "2.5" : "2");
-      if (edge.kind !== "sequential") path.setAttribute("stroke-dasharray", edge.kind === "branch" ? "6 4" : "2 4");
+      path.setAttribute("stroke-width", edge.kind === "branch" ? "2.2" : "2");
+      if (edge.kind !== "sequential" && edge.kind !== "branch") path.setAttribute("stroke-dasharray", "2 4");
       if (edge.kind === "session_parent_unknown_turn" || edge.kind === "collaboration") path.setAttribute("opacity", "0.6");
-      svg.appendChild(path);
+      edgeGroup.appendChild(path);
+    }
+    if (latestDraft && latestPositions[latestDraft.fromCardId]) {
+      const from = latestPositions[latestDraft.fromCardId], to = latestDraft.toPos;
+      const adjustedTo = { x: to.x, y: to.y + ((latestDraft.toHeight ?? latestSize.height) - latestSize.height) / 2 };
+      const path = viewport.ownerDocument.createElementNS(svgNamespace, "path");
+      path.setAttribute("d", edgePath(from, adjustedTo, latestSize, latestDraft.fromOffsetY ?? 0));
+      path.setAttribute("fill", "none"); path.setAttribute("stroke", colors.accent);
+      path.setAttribute("stroke-width", "2.2"); path.setAttribute("stroke-dasharray", "6 5");
+      edgeGroup.appendChild(path);
     }
   };
   const wheel: Listener = e => {
+    if (!e.ctrlKey && !e.metaKey) return;
     if (ancestors(e.target, viewport).some(n => n.getAttribute?.("data-threadmap-scroll") === "true" && canScroll(n, e))) return;
     e.preventDefault();
     const rect = viewport.getBoundingClientRect();
@@ -187,7 +249,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   observer?.observe(viewport); applyCamera(); resize();
   return {
     setCamera(next) { if (!disposed) { camera = { ...next, zoom: Math.max(0.2, Math.min(2, next.zoom)) }; applyCamera(); } },
-    renderEdges(edges, positions, cardSize) { if (!disposed) { latestEdges = edges; latestPositions = positions; latestSize = cardSize; paint(); } },
+    renderEdges(edges, positions, cardSize, draftEdge) { if (!disposed) { latestEdges = edges; latestPositions = positions; latestSize = cardSize; latestDraft = draftEdge; paint(); } },
     setTheme(next) { if (!disposed) { colors = next; paint(); } },
     getViewportSize() { return disposed ? { width: 0, height: 0 } : size(); },
     cleanup() {

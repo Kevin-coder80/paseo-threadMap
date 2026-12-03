@@ -1,27 +1,36 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useState } from "react";
 import { DEFAULT_CARD_HEIGHT, DEFAULT_CARD_WIDTH } from "../../shared/layout";
 import type { CardPosition, GraphEdge, TurnCard } from "../../shared/models";
-import { webDataProps, webDragHandleStyle, webElevatedStyle } from "../web";
+import { webDataProps, webDragHandleStyle, webCardShadowStyle } from "../web";
 
-type Props = { card: TurnCard; position: CardPosition; theme: PluginWorkspacePanelProps["theme"]; zoom: number; selected: boolean; highlighted: boolean; isCollapsed: boolean; hiddenCount: number; branches: Extract<GraphEdge, { kind: "branch" }>[]; onOpenBranch(agentId: string): void; onCreateBranch(): void; onSelect(): void; onToggleCollapse(): void };
-export function TurnCardNode({ card, position, theme, zoom, selected, highlighted, isCollapsed, hiddenCount, branches, onOpenBranch, onCreateBranch, onSelect, onToggleCollapse }: Props) {
-  const c = theme.colors;
-  const [showBranches, setShowBranches] = useState(false);
+type Props = { card: TurnCard; rootAgentId: string; position: CardPosition; theme: PluginWorkspacePanelProps["theme"]; zoom: number; selected: boolean; highlighted: boolean; hasChildren: boolean; isCollapsed: boolean; hiddenCount: number; hasUpdates: boolean; hasPendingPermission: boolean; onOpenNative(): void; onArchive(): Promise<void>; branches: Extract<GraphEdge, { kind: "branch" }>[]; onOpenBranch(agentId: string): void; onCreateBranch(): void; onSelect(): void; onToggleCollapse(): void };
+export function TurnCardNode({ card, rootAgentId, position, theme, selected, highlighted, hasChildren, isCollapsed, hiddenCount, hasUpdates, hasPendingPermission, onOpenNative, onArchive, branches, onOpenBranch, onCreateBranch, onSelect, onToggleCollapse }: Props) {
+  const c = theme.colors, [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [showBranches, setShowBranches] = useState(false);
   const elevated = selected || highlighted;
-  return <View {...webDataProps({ threadmapCard: card.cardId })} style={{ position: "absolute", left: position.x, top: position.y, width: DEFAULT_CARD_WIDTH, height: DEFAULT_CARD_HEIGHT, backgroundColor: c.surface1, borderWidth: elevated ? 2 : 1, borderColor: elevated ? c.accent : c.border, zIndex: highlighted ? 21 : selected ? 20 : 1, ...webElevatedStyle(elevated, c.accent) }}>
-    <View {...webDataProps({ threadmapDragHandle: card.cardId })} style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", justifyContent: "space-between", ...webDragHandleStyle() }}>
-      <Text style={{ color: c.foreground, fontWeight: "600" }}>⋮⋮ 第 {card.displayOrder + 1} 轮 · 工具 {card.toolCallCount}{card.toolCountPartial ? "+" : ""}</Text>
-      <Pressable accessibilityRole="button" onPress={onToggleCollapse} style={{ padding: 4 }}><Text style={{ color: c.accent }}>{isCollapsed ? `展开 ${hiddenCount}` : "折叠"}</Text></Pressable>
+  const failed = card.turnStatus === "failed" || card.toolStatus === "failed";
+  const replying = card.turnStatus === "streaming" || card.toolStatus === "running";
+  const status = failed ? c.statusDanger : hasPendingPermission ? c.statusWarning : card.turnStatus === "streaming" || card.toolStatus === "running" ? c.accent : card.turnStatus === "completed" ? c.statusSuccess : c.foregroundMuted;
+  const subtitle = card.agentId !== rootAgentId ? `分支 · 第 ${card.displayOrder + 1} 轮` : card.displayOrder ? `追问 · 第 ${card.displayOrder + 1} 轮` : "第 1 轮";
+  const action = (label: string, fn: () => void, danger = false, disabled = false) => <Pressable accessibilityRole="button" disabled={disabled} onPress={fn} style={{ paddingVertical: 5, paddingHorizontal: 6, opacity: disabled ? 0.5 : 1 }}><Text numberOfLines={1} style={{ color: danger ? c.statusDanger : c.accent, fontSize: 12 }}>{label}</Text></Pressable>;
+  async function archive() { if (busy) return; setBusy(true); setError(null); try { await onArchive(); setConfirm(false); } catch (e) { setError(e instanceof Error ? e.message : "归档失败，请重试"); } finally { setBusy(false); } }
+  return <View {...webDataProps({ threadmapCard: card.cardId })} style={{ position: "absolute", left: position.x, top: position.y, width: DEFAULT_CARD_WIDTH, height: DEFAULT_CARD_HEIGHT, backgroundColor: c.surface1, borderRadius: 12, borderWidth: elevated ? 2 : 1, borderColor: elevated ? c.accent : c.border, zIndex: highlighted ? 21 : selected ? 20 : 1, ...webCardShadowStyle(elevated, c.border) }}>
+    <View {...webDataProps({ threadmapDragHandle: card.cardId })} style={{ height: 20, alignItems: "center", justifyContent: "center", ...webDragHandleStyle() }}><Text style={{ color: c.foregroundMuted, lineHeight: 18 }}>···</Text></View>
+    <View style={{ paddingHorizontal: 12, flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: status, marginTop: 5 }} />
+      <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "700" }}>{card.userPreview || "（无文本）"}</Text><Text style={{ color: c.foregroundMuted, fontSize: 12, marginTop: 3 }}>{subtitle}</Text></View>
+      <View style={{ borderRadius: 8, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: c.surface0 }}><Text style={{ color: card.toolStatus === "failed" ? c.statusDanger : c.foregroundMuted, fontSize: 11 }}>工具 {card.toolCallCount}{card.toolCountPartial ? "+" : ""}</Text></View>
     </View>
-    <Pressable accessibilityRole="button" disabled={card.turnStatus !== "completed"} onPress={onCreateBranch} style={{ paddingHorizontal: 8 }}><Text numberOfLines={1} style={{ color: card.turnStatus === "completed" ? c.accent : c.foregroundMuted }}>{card.turnStatus === "completed" ? "从此轮分叉" : "轮次未完成，暂不可分叉"}</Text></Pressable>
-    {branches.length > 0 && <View style={{ paddingHorizontal: 8 }}><Pressable accessibilityRole="button" onPress={() => branches.length === 1 ? onOpenBranch(branches[0].toAgentId) : setShowBranches(!showBranches)}><Text style={{ color: c.accent }}>已分叉 {branches.length} →</Text></Pressable>{showBranches && branches.map((edge, index) => <Pressable key={edge.edgeId} accessibilityRole="button" onPress={() => onOpenBranch(edge.toAgentId)}><Text numberOfLines={1} style={{ color: c.accent }}>分支 {index + 1} · {edge.toAgentId}</Text></Pressable>)}</View>}
-    <Pressable accessibilityRole="button" onPress={onSelect} style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 4 }}>
-      <View {...webDataProps({ threadmapSelectable: "true" })}>
-        {zoom >= 0.45 && <><Text numberOfLines={2} style={{ color: c.foreground }}>问：{card.userPreview || "（无文本）"}</Text><Text numberOfLines={2} style={{ color: c.foregroundMuted }}>答：{card.assistantPreview || "（暂无文本）"}</Text></>}
-        <Text numberOfLines={1} style={{ color: card.turnStatus === "failed" || card.toolStatus === "failed" ? c.statusDanger : c.foregroundMuted }}>{card.turnStatus === "streaming" ? "运行中" : card.turnStatus === "failed" ? "失败" : card.turnStatus === "canceled" ? "已取消" : card.turnStatus === "interrupted" ? "已中断" : "已完成"}{card.toolStatus === "running" ? " · 工具运行中" : card.toolStatus === "failed" ? " · 工具失败" : ""}{card.hasRichContent ? " · 富内容" : ""}</Text>
-      </View>
-    </Pressable>
+    <Pressable accessibilityRole="button" onPress={onSelect} {...webDataProps({ threadmapSelectable: "true" })} style={{ flex: 1, paddingHorizontal: 12, paddingTop: 9, overflow: "hidden" }}>{(!!card.assistantPreview || !replying) && <Text numberOfLines={5} style={{ color: c.foregroundMuted, fontSize: 12 }}>{(card.assistantPreview || "暂无回答").slice(0, 500)}</Text>}{replying && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}><ActivityIndicator size="small" color={c.accent} /><Text style={{ color: c.accent, fontSize: 12 }}>{!card.assistantPreview && card.toolStatus === "running" ? "正在调用工具…" : "正在回复…"}</Text></View>}{failed && <Text numberOfLines={1} style={{ color: c.statusDanger, fontSize: 12 }}>本轮或工具执行失败</Text>}{!!error && <Text numberOfLines={1} style={{ color: c.statusDanger, fontSize: 12 }}>{error}</Text>}</Pressable>
+    {branches.length > 0 && <View style={{ paddingHorizontal: 8 }}>{action(`已分叉 ${branches.length} →`, () => branches.length === 1 ? onOpenBranch(branches[0]!.toAgentId) : setShowBranches(!showBranches))}{showBranches && branches.map((edge, i) => <Pressable key={edge.edgeId} onPress={() => onOpenBranch(edge.toAgentId)}><Text numberOfLines={1} style={{ color: c.accent, fontSize: 11 }}>分支 {i + 1} · {edge.toAgentId}</Text></Pressable>)}</View>}
+    <View style={{ borderTopWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", paddingHorizontal: 6 }}>
+      {action("详情", onSelect)}{action(hasPendingPermission ? "去审批" : "原生", onOpenNative, hasPendingPermission)}
+      {card.agentId !== rootAgentId && (confirm ? <>{action(busy ? "归档中…" : "确认归档", () => { void archive(); }, true, busy)}{action("取消", () => setConfirm(false), false, busy)}</> : action("归档", () => setConfirm(true)))}
+    </View>
+    <View style={{ position: "absolute", right: -15, top: DEFAULT_CARD_HEIGHT / 2 - 14, gap: 8, alignItems: "center" }}>
+      {hasChildren && <Pressable accessibilityRole="button" accessibilityLabel={isCollapsed ? `展开，隐藏 ${hiddenCount} 张` : "折叠后续"} onPress={onToggleCollapse} style={{ minWidth: 28, height: 28, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, alignItems: "center", justifyContent: "center" }}><Text style={{ color: hasUpdates ? c.statusWarning : c.accent, fontSize: 12 }}>{isCollapsed ? `+${hiddenCount}${hasUpdates ? "·" : ""}` : "−"}</Text></Pressable>}
+      <Pressable accessibilityRole="button" accessibilityLabel="从此轮分叉" disabled={card.turnStatus !== "completed"} onPress={onCreateBranch} style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, alignItems: "center", justifyContent: "center", opacity: card.turnStatus === "completed" ? 1 : 0.4 }}><Text style={{ color: c.accent }}>+</Text></Pressable>
+    </View>
   </View>;
 }

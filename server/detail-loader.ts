@@ -8,6 +8,9 @@ type Detail = { userContent: string; assistantContent: string; tools: ToolDetail
 export class DetailCache {
   private entries = new Map<string, { workspaceId: string; value: Detail; size: number }>();
   private bytes = 0;
+  private generation = 0;
+  private readonly versions = new Map<string, number>();
+  version(workspaceId: string): string { return `${this.generation}:${this.versions.get(workspaceId) ?? 0}`; }
   private readonly maxBytes: number;
   private readonly maxEntries: number;
   constructor(maxBytes = 16 * 1024 * 1024, maxEntries = 128) { this.maxBytes = maxBytes; this.maxEntries = maxEntries; }
@@ -19,7 +22,7 @@ export class DetailCache {
     this.entries.set(key, { workspaceId, value: copy, size }); this.bytes += size;
     while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) { const first = this.entries.keys().next().value as string; const item = this.entries.get(first)!; this.entries.delete(first); this.bytes -= item.size; }
   }
-  clear(workspaceId?: string): void { for (const [key, item] of this.entries) if (workspaceId === undefined || item.workspaceId === workspaceId) { this.entries.delete(key); this.bytes -= item.size; } }
+  clear(workspaceId?: string): void { if (workspaceId === undefined) { this.generation++; this.versions.clear(); } else this.versions.set(workspaceId, (this.versions.get(workspaceId) ?? 0) + 1); for (const [key, item] of this.entries) if (workspaceId === undefined || item.workspaceId === workspaceId) { this.entries.delete(key); this.bytes -= item.size; } }
 }
 export const detailCache = new DetailCache();
 function limited(value: unknown): { text: string | null; truncated: boolean } {
@@ -31,6 +34,7 @@ function limited(value: unknown): { text: string | null; truncated: boolean } {
 function partial(reason: string): Detail { return { userContent: "", assistantContent: "", tools: [], richBlocks: [], isPartial: true, unavailableReason: reason }; }
 export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, deps: { cache?: DetailCache; signal?: AbortSignal } = {}): Promise<Detail> {
   const cache = deps.cache ?? detailCache;
+  const version = cache.version(input.workspaceId);
   const host = (await ctx.paseo.hosts.list()).self.serverId;
   const key = JSON.stringify([host, input.workspaceId, input.agentId, input.cardId, input.epoch, input.seqStart, input.seqEnd]);
   const hit = cache.get(key); if (hit) return hit;
@@ -73,5 +77,5 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
     }
   }
   const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, isPartial: false };
-  cache.set(key, input.workspaceId, result); return result;
+  if (cache.version(input.workspaceId) === version) cache.set(key, input.workspaceId, result); return result;
 }

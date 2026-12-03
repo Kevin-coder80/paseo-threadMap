@@ -1,5 +1,7 @@
 import type { GraphEdge, TurnCard, TurnStatus, ToolStatus } from "../shared/models.js";
 
+export { migrateAnchoredPositions } from "../shared/anchor-migration.js";
+
 // A structural subset of a Paseo projected entry. Optional fields permit providers
 // that supply extra per-turn metadata without assuming 0.18.2 always supplies it.
 export interface TimelineEntry {
@@ -81,8 +83,9 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     const assistantPreview = withinBytes(preview(assistantText, 320), 2048 - Buffer.byteLength(userPreview, "utf8"));
     const explicitStatus = options.turnStatuses?.get(cardId);
     const hasError = group.some(e => e.item.type === "error");
-    const hasRichContent = group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type) || (e.item.type === "user_message" && !!e.item.images?.length));
-    if (!userText.trim() && !assistantText.trim() && statuses.length === 0 && !hasError && !hasRichContent) return [];
+    const hasUserImages = group.some(e => e.item.type === "user_message" && !!e.item.images?.length);
+    const hasRichContent = hasUserImages || group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type));
+    if (!userText.trim() && !assistantText.trim() && statuses.length === 0 && !hasError && !hasUserImages) return [];
     const turnStatus: TurnStatus = explicitStatus === "failed" || (hasError && !assistantText.trim()) ? "failed"
       : explicitStatus === "canceled" || explicitStatus === "interrupted" ? explicitStatus
       : toolStatus === "running" || (!!turnId && options.activeTurnId === turnId) ? "streaming"

@@ -31,4 +31,4 @@ export const WorkspaceEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sync_warning"), message: z.string() }),
 ]);
 export type WorkspaceEvent = z.infer<typeof WorkspaceEventSchema>;
-export const watchWorkspaceSubscription = defineSubscription({ name: "threadmap.watch-workspace", input: z.object(workspace), event: WorkspaceEventSchema });
+export const watchWorkspaceSubscription = defineSubscription({ name: "threadmap.watch-workspace", input: z.object({ ...workspace, agentId: id.optional() }), event: WorkspaceEventSchema });

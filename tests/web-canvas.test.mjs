@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 registerHooks({resolve(specifier,context,next) {
   if (specifier === 'react-native' && context.parentURL?.endsWith('/client/web.ts')) return {url:'data:text/javascript,export const Platform = globalThis.__mockPlatform; export const Linking = {openURL: async () => {}}',shortCircuit:true};
+  if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/paseo-threadMap/')) return next(specifier.slice(0,-3)+'.ts',context);
   return next(specifier,context);
 }});
 globalThis.__mockPlatform={OS:'web'};
-const {mountInfiniteCanvas,bindCanvasShortcuts,bindComposerSubmit,webDataProps,webElevatedStyle,webDragHandleStyle}=await import('../client/web.ts');
+const {mountInfiniteCanvas,bindCanvasShortcuts,bindComposerSubmit,webDataProps,webElevatedStyle,webDragHandleStyle,webDotGridStyle,webCardShadowStyle,hasActiveTextSelection,observeTextSelection}=await import('../client/web.ts');
 class Node {
   constructor(tag='DIV', doc=null) { Object.assign(this,{tagName:tag,ownerDocument:doc,style:{},parentElement:null,children:[],attrs:{},listeners:new Map(),scrollTop:0,scrollLeft:0,scrollHeight:0,scrollWidth:0,clientHeight:0,clientWidth:0}); }
   get firstChild(){return this.children[0]??null;}
@@ -29,33 +30,52 @@ function setup() {
 }
 const edge=(kind,a,b)=>({kind,fromCardId:a,toCardId:b,fromAgentId:a,toAgentId:b});
 
-test('pointer anchored zoom, clamps, scroll pass-through and transform synchronization',()=>{
+test('plain wheel does not zoom canvas; ctrl/meta wheel zooms anchored at pointer and respects scroll containers',()=>{
   const {viewport,world}=setup(), changes=[];const c=mountInfiniteCanvas({current:viewport},{current:world},{onCameraChange:x=>changes.push(x)},{camera:{x:10,y:20,zoom:1}});
-  const svg=viewport.firstChild;
-  const e=viewport.emit('wheel',{clientX:300,clientY:150,deltaY:-100}); const z=changes.at(-1);
-  assert.ok(e.prevented); assert.ok(Math.abs((200-z.x)/z.zoom-190)<1e-9); assert.ok(Math.abs((100-z.y)/z.zoom-80)<1e-9); assert.equal(svg.style.transform,world.style.transform);
-  viewport.emit('wheel',{deltaY:-100000}); assert.equal(changes.at(-1).zoom,2);
-  viewport.emit('wheel',{deltaY:100000}); assert.equal(changes.at(-1).zoom,0.2);
+  const svg=viewport.firstChild, group=svg.firstChild;
+  assert.equal(svg.style.width,'100%'); assert.equal(svg.style.height,'100%'); assert.equal(svg.style.pointerEvents,'none'); assert.equal(svg.style.transform,undefined); assert.equal(group.tagName,'g'); assert.equal(group.attrs.transform,'translate(10 20) scale(1)');
+  const plain=viewport.emit('wheel',{clientX:300,clientY:150,deltaY:-100}); assert.equal(plain.prevented,undefined); assert.equal(changes.length,0);
+  const e=viewport.emit('wheel',{clientX:300,clientY:150,deltaY:-100,ctrlKey:true}); const z=changes.at(-1);
+  assert.ok(e.prevented); assert.ok(Math.abs((200-z.x)/z.zoom-190)<1e-9); assert.ok(Math.abs((100-z.y)/z.zoom-80)<1e-9); assert.equal(group.attrs.transform,`translate(${z.x} ${z.y}) scale(${z.zoom})`); assert.equal(world.style.transform,`translate3d(${z.x}px, ${z.y}px, 0) scale(${z.zoom})`);
+  viewport.emit('wheel',{deltaY:-100000,metaKey:true}); assert.equal(changes.at(-1).zoom,2);
+  viewport.emit('wheel',{deltaY:100000,ctrlKey:true}); assert.equal(changes.at(-1).zoom,0.2);
   const scroll=new Node('DIV',viewport.ownerDocument); scroll.setAttribute('data-threadmap-scroll','true');scroll.clientHeight=100;scroll.scrollHeight=400;scroll.scrollTop=20;world.appendChild(scroll);
-  assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20}).prevented,undefined);
-  scroll.scrollTop=300;assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20}).prevented,true);
+  assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,undefined);
+  scroll.scrollTop=300;assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,true);
   c.cleanup(); assert.equal(viewport.children.length,1); assert.equal(world.style.transform,undefined);
 });
 
 test('path styles use theme and session-level anchors without guessing turn endpoints',()=>{
   const {viewport,world}=setup(); const c=mountInfiniteCanvas({current:viewport},{current:world},{},{colors:{accent:'orange',border:'gray',foregroundMuted:'muted'},sessionPositions:{s:{x:0,y:100},t:{x:400,y:100}}});
   c.renderEdges([edge('sequential','a','b'),edge('branch','a','b'),edge('collaboration','a','b'),edge('session_parent_unknown_turn','s','t'),edge('session_parent_unknown_turn','missing','t')],{a:{x:0,y:0},b:{x:400,y:100}},{width:280,height:156});
-  const paths=viewport.firstChild.children;assert.equal(paths.length,4);
-  assert.equal(paths[0].attrs.d,'M 280 78 C 340 78, 340 178, 400 178'); assert.equal(paths[0].attrs.stroke,'muted'); assert.equal(paths[0].attrs['stroke-width'],'2.5'); assert.equal(paths[0].attrs['stroke-dasharray'],undefined);
-  assert.equal(paths[1].attrs.stroke,'orange');assert.equal(paths[1].attrs['stroke-dasharray'],'6 4');
+  const group=viewport.firstChild.firstChild, paths=group.children;assert.equal(paths.length,4);
+  assert.equal(paths[0].attrs.d,'M 280 78 C 340 78, 340 178, 400 178'); assert.equal(paths[0].attrs.stroke,'muted'); assert.equal(paths[0].attrs['stroke-width'],'2'); assert.equal(paths[0].attrs['stroke-dasharray'],undefined);
+  assert.equal(paths[1].attrs.stroke,'orange');assert.equal(paths[1].attrs['stroke-width'],'2.2');assert.equal(paths[1].attrs['stroke-dasharray'],undefined);
   assert.equal(paths[2].attrs['stroke-dasharray'],'2 4');assert.equal(paths[3].attrs['stroke-dasharray'],'2 4'); assert.equal(paths[3].attrs.opacity,'0.6');
-  c.setTheme({accent:'blue',foregroundMuted:'soft'});assert.equal(viewport.firstChild.children[1].attrs.stroke,'blue');c.cleanup();
+  c.setCamera({x:23,y:-7,zoom:1.5}); c.setTheme({accent:'blue',foregroundMuted:'soft'}); assert.equal(viewport.firstChild.firstChild,group); assert.equal(group.attrs.transform,'translate(23 -7) scale(1.5)'); assert.equal(group.children[1].attrs.stroke,'blue');c.cleanup();
 });
 
-test('row edges curve horizontally and wrap through the gap between rows',()=>{
+test('sequential edges always use smooth bezier curves even when dragged past a lower card',()=>{
   const {viewport,world}=setup(); const c=mountInfiniteCanvas({current:viewport},{current:world},{},{colors:{accent:'accent',foregroundMuted:'muted'}});
   c.renderEdges([edge('sequential','a','b'),edge('sequential','b','c')],{a:{x:0,y:0},b:{x:352,y:0},c:{x:0,y:220}},{width:280,height:156});
-  const paths=viewport.firstChild.children; assert.equal(paths[0].attrs.d,'M 280 78 C 320 78, 312 78, 352 78'); assert.equal(paths[1].attrs.d,'M 492 156 L 492 188 L 140 188 L 140 220'); assert.equal(paths[1].attrs.stroke,'muted'); assert.equal(paths[1].attrs['stroke-width'],'2.5'); c.cleanup();
+  const paths=viewport.firstChild.firstChild.children; assert.equal(paths[0].attrs.d,'M 280 78 C 320 78, 312 78, 352 78'); assert.equal(paths[1].attrs.d,'M 632 78 C 948 78, -316 298, 0 298'); assert.equal(paths[1].attrs.stroke,'muted'); assert.equal(paths[1].attrs['stroke-width'],'2'); c.cleanup();
+});
+
+test('320 by 240 cards use solid right-to-left branch bezier',()=>{
+  const {viewport,world}=setup(), c=mountInfiniteCanvas({current:viewport},{current:world},{},{colors:{accent:'accent',foregroundMuted:'muted'}});
+  c.renderEdges([edge('sequential','a','b'),edge('branch','a','child')],{a:{x:0,y:0},b:{x:400,y:0},child:{x:0,y:304}},{width:320,height:240});
+  const paths=viewport.firstChild.firstChild.children; assert.equal(paths[0].attrs.d,'M 320 120 C 360 120, 360 120, 400 120'); assert.equal(paths[1].attrs.d,'M 320 156 C 480 156, -160 424, 0 424'); assert.equal(paths[1].attrs['stroke-width'],'2.2'); assert.equal(paths[1].attrs['stroke-dasharray'],undefined); c.cleanup();
+});
+
+test('draft source offsets track the plus handle on leaves and parents',()=>{
+  const {viewport,world}=setup(), c=mountInfiniteCanvas({current:viewport},{current:world},{},{colors:{accent:'accent',foregroundMuted:'muted'}});
+  const positions={a:{x:0,y:10}}, size={width:320,height:240}, toPos={x:400,y:300};
+  c.renderEdges([],positions,size,{fromCardId:'a',toPos,fromOffsetY:0,dashed:true});
+  assert.match(viewport.firstChild.firstChild.firstChild.attrs.d,/^M 320 130 /);
+  c.renderEdges([],positions,size,{fromCardId:'a',toPos,fromOffsetY:36,dashed:true});
+  const path=viewport.firstChild.firstChild.firstChild;
+  assert.match(path.attrs.d,/^M 320 166 /);assert.equal(path.attrs['stroke-dasharray'],'6 5');
+  c.setTheme({accent:'new',foregroundMuted:'muted'});assert.match(viewport.firstChild.firstChild.firstChild.attrs.d,/^M 320 166 /);c.cleanup();
 });
 
 test('pointer routing, card drag scale and lifecycle cleanup',()=>{
@@ -91,7 +111,8 @@ test('pointer press highlights a card even on its selectable body or drag handle
 test('web data attributes are confined to the web bridge',()=>{
   assert.deepEqual(webDataProps({threadmapDragHandle:'a'}),{dataSet:{threadmapDragHandle:'a'}});
   assert.equal(webElevatedStyle(true,'accent').boxShadow,'0px 6px 18px accent');assert.deepEqual(webElevatedStyle(false,'accent'),{});assert.equal(webDragHandleStyle().cursor,'grab');
-  globalThis.__mockPlatform.OS='ios';try { assert.deepEqual(webDataProps({threadmapCanvas:'true'}),{}); assert.deepEqual(webElevatedStyle(true,'accent'),{}); assert.deepEqual(webDragHandleStyle(),{}); } finally {globalThis.__mockPlatform.OS='web';}
+  assert.match(webDotGridStyle('theme-border').backgroundImage,/radial-gradient\(theme-border/); assert.equal(webCardShadowStyle(true,'theme-border').boxShadow,'0 8px 24px theme-border'); assert.equal(webCardShadowStyle(false,'theme-border').boxShadow,'0 3px 12px theme-border');
+  globalThis.__mockPlatform.OS='ios';try { assert.deepEqual(webDataProps({threadmapCanvas:'true'}),{}); assert.deepEqual(webElevatedStyle(true,'accent'),{}); assert.deepEqual(webDragHandleStyle(),{}); assert.deepEqual(webDotGridStyle('x'),{}); assert.deepEqual(webCardShadowStyle(true,'x'),{}); } finally {globalThis.__mockPlatform.OS='web';}
 });
 
 test('composer protects IME and submits only Ctrl or Meta Enter',()=>{
@@ -107,4 +128,14 @@ test('composer protects IME and submits only Ctrl or Meta Enter',()=>{
 
 test('non-web platform returns safe no-op controllers',()=>{
   globalThis.__mockPlatform.OS='ios';try {const c=mountInfiniteCanvas({current:null},{current:null});assert.deepEqual(c.getViewportSize(),{width:0,height:0});c.cleanup();bindCanvasShortcuts({current:null},{})();} finally {globalThis.__mockPlatform.OS='web';}
+});
+
+
+test('drawer selection observer is scoped, released, and safe on native',()=>{
+ const listeners=new Map(), inside={}, outside={}; let active=true;
+ const doc={getSelection:()=>({isCollapsed:!active,rangeCount:1,anchorNode:inside,focusNode:outside,getRangeAt:()=>({intersectsNode:()=>false})}),addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:(k)=>listeners.delete(k)};
+ const ref={current:{ownerDocument:doc,contains:node=>node===inside}}; const calls=[];
+ assert.equal(hasActiveTextSelection(ref),true); const cleanup=observeTextSelection(ref,value=>calls.push(value));
+ active=false;listeners.get('selectionchange')();assert.deepEqual(calls,[false]);cleanup();assert.equal(listeners.size,0);
+ globalThis.__mockPlatform.OS='ios';assert.equal(hasActiveTextSelection(ref),false);observeTextSelection(ref,()=>assert.fail())();assert.equal(listeners.size,0);globalThis.__mockPlatform.OS='web';
 });

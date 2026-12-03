@@ -46,7 +46,7 @@ export function registerComposerPills(client: PluginClientContext): () => void {
       const ids = new Set(agents.filter(a => a.workspaceId && !a.archivedAt).map(a => a.id));
       for (const id of pills.keys()) if (!ids.has(id)) remove(id);
       for (const agent of agents) apply({ kind: "upsert", agent });
-    } catch (error) { if (!stopped) console.error("ThreadMap agent directory refresh failed", error); }
+    } catch { if (!stopped) console.error("ThreadMap agent directory refresh failed"); }
     finally {
       if (!stopped) {
         for (const update of queued) apply(update);
@@ -56,19 +56,19 @@ export function registerComposerPills(client: PluginClientContext): () => void {
     }
   }
   void client.paseo.agents.list({ filter: { includeArchived: false }, page: { limit: 100 }, subscribe: {} }).then(result => {
-    if (stopped) { void result.subscription.release().catch(error => console.error("ThreadMap subscription cleanup failed", error)); return; }
+    if (stopped) { void result.subscription.release().catch(() => console.error("ThreadMap subscription cleanup failed")); return; }
     releaseSubscription = () => result.subscription.release();
     unsubscribeSnapshots = result.subscription.subscribe({
       snapshot: () => { if (scanning) rescanRequested = true; else void scan(); },
       update: () => {},
-      error: error => console.error("ThreadMap agent subscription failed", error),
+      error: () => console.error("ThreadMap agent subscription failed"),
     });
     void scan(result);
-  }).catch(error => { if (!stopped) { console.error("ThreadMap agent subscription failed", error); scanning = false; for (const update of queued) apply(update); queued = []; } });
+  }).catch(() => { if (!stopped) { console.error("ThreadMap agent subscription failed"); scanning = false; for (const update of queued) apply(update); queued = []; } });
   return () => {
     stopped = true;
     unsubscribeUpdates(); unsubscribeSnapshots?.();
-    if (releaseSubscription) void releaseSubscription().catch(error => console.error("ThreadMap subscription cleanup failed", error));
+    if (releaseSubscription) void releaseSubscription().catch(() => console.error("ThreadMap subscription cleanup failed"));
     for (const id of pills.keys()) remove(id);
     queued = [];
   };

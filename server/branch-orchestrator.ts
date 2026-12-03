@@ -223,7 +223,8 @@ async function createLocked(input: CreateInput, ctx: PluginHandlerContext, deps:
   if (!hostId) throw precondition("HISTORY_UNAVAILABLE", "宿主不可用");
   const existing = await ops.get(hostId, input.workspaceId, input.clientOperationId);
   if (existing) { if (!sameCut(existing.cutPoint, input.cutPoint)) throw invalidCut(); return reconcileExisting(existing, ctx, hostId, input.workspaceId, deps); }
-  const workspace = await ctx.paseo.workspaces.ref(input.workspaceId).refresh();
+  const workspaceRef = ctx.paseo.workspaces.ref(input.workspaceId);
+  const workspace = await workspaceRef.refresh();
   if (!workspace || workspace.id !== input.workspaceId || !workspace.workspaceDirectory) throw precondition("HISTORY_UNAVAILABLE", "工作区不可用");
   const prepared = await prepareBranch({ workspaceId: input.workspaceId, sourceAgentId: input.sourceAgentId, sourceCardId: input.sourceCardId, targetProvider: input.targetConfig.provider, targetModel: input.targetConfig.model, newPrompt: input.newPrompt, handoffScope: input.handoffScope, recentTurnCount: input.recentTurnCount }, ctx, deps);
   if (!sameCut(input.cutPoint, prepared.preview.cutPoint) || prepared.sourceTurnStatus !== "completed") throw invalidCut();
@@ -244,7 +245,8 @@ async function createLocked(input: CreateInput, ctx: PluginHandlerContext, deps:
   const fullProviderModel = input.targetConfig.model.startsWith(`${provider}/`) ? input.targetConfig.model : `${provider}/${input.targetConfig.model}`;
   let newAgent: Awaited<ReturnType<PluginHandlerContext["paseo"]["agents"]["create"]>>;
   try {
-    newAgent = await ctx.paseo.agents.create({ cwd: workspace.workspaceDirectory, config: { provider: fullProviderModel, ...(input.targetConfig.modeId ? { modeId: input.targetConfig.modeId } : {}), ...(input.targetConfig.thinkingOptionId ? { thinkingOptionId: input.targetConfig.thinkingOptionId } : {}) }, ...(input.newTitle ? { title: input.newTitle } : {}), labels: { "threadmap-op-id": input.clientOperationId } });
+    const createOptions = { config: { provider: fullProviderModel, ...(input.targetConfig.modeId ? { modeId: input.targetConfig.modeId } : {}), ...(input.targetConfig.thinkingOptionId ? { thinkingOptionId: input.targetConfig.thinkingOptionId } : {}) }, ...(input.newTitle ? { title: input.newTitle } : {}), labels: { "threadmap-op-id": input.clientOperationId } };
+    newAgent = workspaceRef.agents?.create ? await workspaceRef.agents.create(createOptions) : await ctx.paseo.agents.create({ cwd: workspace.workspaceDirectory, ...createOptions });
   } catch {
     record = { ...record, phase: "ambiguous_timeout", updatedAt: new Date().toISOString() };
     try { await ops.upsert(hostId, input.workspaceId, record); } catch { /* The pending intent remains a safe stop. */ }

@@ -17,8 +17,7 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
   const guard = useRef(new WorkspaceGuard(hostId, workspaceId)).current;
   const cache = useRef(new ClientDetailCache<Detail>()).current;
   const instance = useRef(++instanceCounter).current;
-  const selectedKey = selected ? JSON.stringify([selected.cardId, selected.epoch, selected.seqStart, selected.seqEnd]) : null;
-  const currentSelection = useRef(selectedKey); currentSelection.current = selectedKey;
+  const currentSelection = useRef<string | null>(null);
   const [olderErrors, setOlderErrors] = useState<Record<string, string>>({});
   const [loadingOlder, setLoadingOlder] = useState<Record<string, boolean>>({});
   const token = guard.snapshot();
@@ -29,7 +28,9 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
     if (!guard.isCurrent(t) || result.hostId !== hostId || result.workspaceId !== workspaceId) throw new Error("过期的工作区响应");
     return result;
   }, retry: false, gcTime: 0 });
-  const card = selected;
+  const card = selected ? graph.data?.cards.find(item => item.cardId === selected.cardId) ?? selected : null;
+  const selectedKey = card ? JSON.stringify([card.cardId, card.epoch, card.seqStart, card.seqEnd]) : null;
+  currentSelection.current = selectedKey;
   const detail = useQuery({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", card?.cardId, card?.epoch, card?.seqStart, card?.seqEnd], enabled: !!card,
     queryFn: async () => {
       if (!card) throw new Error("未选择卡片");
@@ -53,5 +54,10 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
     } catch (e) { if (guard.isCurrent(t)) setOlderErrors(v => ({ ...v, [session.agentId]: e instanceof Error ? e.message : "源历史不可用" })); }
     finally { if (guard.isCurrent(t)) setLoadingOlder(v => ({ ...v, [session.agentId]: false })); }
   }
-  return { name, directory, graph, detail, loadOlder, olderErrors, loadingOlder };
+  function setGraph(next: WorkspaceGraph) { queryClient.setQueryData<WorkspaceGraph>(graphKey, next); }
+  function refreshDetail() {
+    cache.clear(workspaceId);
+    void queryClient.invalidateQueries({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail"] });
+  }
+  return { name, directory, graph, detail, loadOlder, olderErrors, loadingOlder, setGraph, refreshDetail };
 }
