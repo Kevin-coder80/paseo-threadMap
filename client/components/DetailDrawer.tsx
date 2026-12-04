@@ -1,16 +1,39 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import type { TurnCard, ToolDetailItem, RichBlockSummary } from "../../shared/models";
+import { Image, Pressable, ScrollView, Text, View } from "react-native";
+import type { TurnCard, ToolDetailItem, RichBlockSummary, TurnImageItem } from "../../shared/models";
 import type { DraftStore } from "../state/draftStore";
 import { FollowUpComposer } from "./FollowUpComposer";
+import { InlineUiRenderer } from "./InlineUiRenderer";
 import { getActiveSelectionText, hasActiveTextSelection, observeTextSelection, preserveSelectionOnPress } from "../web";
 import { formatQuote } from "../state/branchFlow";
 import { releaseProtectedDetail, updateProtectedDetail } from "../state/liveSync";
+import { splitDetailSegments } from "../state/inlineUiParser";
+import { sanitizeDetailMarkdown } from "../state/markdownPreview";
 
-type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; isPartial: boolean; unavailableReason?: string };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; isPartial: boolean; unavailableReason?: string };
 type Props = { workspaceId: string; targetAgentId: string; latestDisplayOrder: number; drafts: DraftStore; onAccepted(): void; onCreateBranch(): void; onQuoteBranch(text: string): void; card: TurnCard; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; loading: boolean; error: unknown; detail?: Detail; hasPendingPermission?: boolean; retry(): void; close(): void };
+
+function ImageGallery({ items, theme }: { items: TurnImageItem[]; theme: PluginWorkspacePanelProps["theme"] }) {
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const c = theme.colors;
+  if (!items.length) return null;
+  return <View style={{ gap: 8 }}>
+    {items.map(img => {
+      const expanded = !!expandedIds[img.id];
+      const label = img.alt || img.fileName;
+      return <Pressable key={img.id} accessibilityRole="button" onPress={() => setExpandedIds(old => ({ ...old, [img.id]: !old[img.id] }))} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface0, padding: 8, gap: 6 }}>
+        <Image source={{ uri: img.uri }} resizeMode="contain" style={{ width: "100%", height: expanded ? 420 : 180, borderRadius: 6 }} />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: 11 }}>{label || "图片"}</Text>
+          <Text style={{ color: c.accent, fontSize: 11, fontWeight: "500" }}>{expanded ? "收起" : "放大"}</Text>
+        </View>
+      </Pressable>;
+    })}
+  </View>;
+}
+
 export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, drafts, onAccepted, onCreateBranch, onQuoteBranch, card, theme, navigation, loading, error, detail: incomingDetail, hasPendingPermission, retry, close }: Props) {
   const container = useRef<View>(null), content = useRef<View>(null), selectionToolbar = useRef<View>(null);
   const [selectedText, setSelectedText] = useState("");
@@ -19,31 +42,71 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
   useEffect(() => observeTextSelection(container, active => { setSelectedText(getActiveSelectionText(content)); if (!active) setProtectedDetail(releaseProtectedDetail); }), []);
   useEffect(() => selectedText ? preserveSelectionOnPress(selectionToolbar) : undefined, [!!selectedText]);
   const detail = protectedDetail.shown;
-  const [expanded, setExpanded] = useState(false);
-  const [openTools, setOpenTools] = useState<Record<number, boolean>>({});
+  const userImages = (detail?.images ?? []).filter(img => img.source === "user");
+  const assistantImages = (detail?.images ?? []).filter(img => img.source === "assistant");
+  const userMarkdown = detail ? sanitizeDetailMarkdown(detail.userContent || "", false) : "";
+  const assistantSegments = detail ? splitDetailSegments(detail.assistantContent || "", assistantImages.length > 0) : [];
   const c = theme.colors;
-  const button = (label: string, action: () => void, disabled = false) => <Pressable accessibilityRole="button" disabled={disabled} onPress={action} style={{ paddingVertical: 8 }}><Text style={{ color: disabled ? c.foregroundMuted : c.accent }}>{label}</Text></Pressable>;
-  return <View ref={container} style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1 }}>
-    <View style={{ padding: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}><Text style={{ color: c.foreground, fontWeight: "600" }}>第 {card.displayOrder + 1} 轮详情</Text>{button("关闭", close)}</View>
-    {!!selectedText && <View ref={selectionToolbar} style={{ paddingHorizontal: 12, flexDirection: "row", gap: 16 }}>{button("引用追问", () => { drafts.setFollowUpDraft(targetAgentId, formatQuote(selectedText) + drafts.getFollowUpDraft(targetAgentId)); setSelectedText(""); })}{button("划词建分支", () => { onQuoteBranch(selectedText); setSelectedText(""); }, card.turnStatus !== "completed")}</View>}
-    <ScrollView contentContainerStyle={{ padding: 12, gap: 12 }}>
-      <View ref={content} style={{ gap: 12 }}>
-      {button(card.turnStatus === "completed" ? "从此轮分叉" : "轮次未完成，暂不可分叉", onCreateBranch, card.turnStatus !== "completed")}
-      {button(navigation ? (hasPendingPermission ? "去原生审批" : "打开原生会话") : "当前宿主不支持打开原生会话", () => navigation?.openAgent({ agentId: card.agentId }), !navigation)}
-      {loading && <Text style={{ color: c.foregroundMuted }}>正在加载详情…</Text>}
-      {!!error && <View><Text style={{ color: c.statusDanger }}>详情加载失败：{error instanceof Error ? error.message : "源历史不可用"}</Text>{button("重试", retry)}</View>}
-      {detail && <>
-        {detail.isPartial && <View><Text style={{ color: c.statusWarning }}>内容不完整：{detail.unavailableReason || "源历史不可用"}</Text>{button("重试", retry)}</View>}
-        {detail.richBlocks.filter(block => block.kind === "inherited_context").map((block, i) => <View key={i} style={{ backgroundColor: c.surface1, padding: 8, borderRadius: 6 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{block.summary}</Text></View>)}
-        <Text style={{ color: c.foreground, fontWeight: "600" }}>提问</Text><Markdown>{detail.userContent || ""}</Markdown>
-        <Text style={{ color: c.foreground, fontWeight: "600" }}>回答</Text><Markdown>{detail.assistantContent || ""}</Markdown>
-        {button(`${expanded ? "▾" : "▸"} 工具过程（${detail.tools.length}）`, () => setExpanded(!expanded))}
-        {expanded && detail.tools.map((tool, i) => <View key={`${tool.callId ?? tool.name}-${i}`} style={{ padding: 8, borderColor: c.border, borderWidth: 1 }}>
-          {button(`${openTools[i] ? "▾" : "▸"} ${tool.name} · ${tool.status}`, () => setOpenTools(v => ({ ...v, [i]: !v[i] })))}
-          {openTools[i] && <View style={{ gap: 4 }}><Text style={{ color: c.foreground }}>名称：{tool.name}　状态：{tool.status}</Text><Text style={{ color: c.foregroundMuted }}>输入：{tool.inputSummary ?? "无"}</Text><Text style={{ color: c.foregroundMuted }}>输出：{tool.outputSummary ?? "无"}</Text>{tool.truncated && <Text style={{ color: c.statusWarning }}>已截断，请在原生会话查看完整输出</Text>}</View>}
-        </View>)}
-        {detail.richBlocks.some(block => block.kind !== "inherited_context") && <View style={{ gap: 6 }}><Text style={{ color: c.foreground, fontWeight: "600" }}>富内容（请在原生会话查看）</Text>{detail.richBlocks.filter(block => block.kind !== "inherited_context").map((block, i) => <Text key={i} style={{ color: c.foregroundMuted }}>{block.kind}：{block.summary}</Text>)}</View>}
-      </>}
+  const openNative = () => navigation?.openAgent({ agentId: card.agentId });
+  const pill = (label: string, action: () => void, opts?: { disabled?: boolean; accent?: boolean; warn?: boolean }) => (
+    <Pressable accessibilityRole="button" disabled={opts?.disabled} onPress={action} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: opts?.warn ? c.statusWarning : opts?.accent ? c.accent : c.border, backgroundColor: c.surface0, opacity: opts?.disabled ? 0.45 : 1 }}>
+      <Text style={{ color: opts?.disabled ? c.foregroundMuted : opts?.warn ? c.statusWarning : opts?.accent ? c.accent : c.foreground, fontSize: 12, fontWeight: "500" }}>{label}</Text>
+    </Pressable>
+  );
+
+  return <View ref={container} style={{ flex: 1, minWidth: 0, backgroundColor: c.surface1, borderLeftWidth: 1, borderColor: c.border }}>
+    <View style={{ paddingHorizontal: 16, paddingVertical: 11, borderBottomWidth: 1, borderColor: c.border, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+      <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "700" }}>第 {card.displayOrder + 1} 轮详情</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {pill("分叉", onCreateBranch, { disabled: card.turnStatus !== "completed", accent: card.turnStatus === "completed" })}
+        {navigation && pill(hasPendingPermission ? "去审批" : "原生会话", openNative, { warn: hasPendingPermission })}
+        {pill("关闭", close)}
+      </View>
+    </View>
+    {!!selectedText && <View ref={selectionToolbar} style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: c.surface0, borderBottomWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>已选文本：</Text>
+      {pill("引用追问", () => { drafts.setFollowUpDraft(targetAgentId, formatQuote(selectedText) + drafts.getFollowUpDraft(targetAgentId)); setSelectedText(""); }, { accent: true })}
+      {pill("划词建分支", () => { onQuoteBranch(selectedText); setSelectedText(""); }, { disabled: card.turnStatus !== "completed", accent: card.turnStatus === "completed" })}
+    </View>}
+    <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <View ref={content} style={{ gap: 16 }}>
+        {loading && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>正在加载详情…</Text>}
+        {!!error && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 10, padding: 12, gap: 8 }}>
+          <Text style={{ color: c.statusDanger, fontSize: 13 }}>详情加载失败：{error instanceof Error ? error.message : "源历史不可用"}</Text>
+          <View style={{ flexDirection: "row" }}>{pill("重试", retry, { accent: true })}</View>
+        </View>}
+        {detail && <>
+          {detail.isPartial && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 10, padding: 12, gap: 8 }}>
+            <Text style={{ color: c.statusWarning, fontSize: 13 }}>内容不完整：{detail.unavailableReason || "源历史不可用"}</Text>
+            <View style={{ flexDirection: "row" }}>{pill("重试", retry, { accent: true })}</View>
+          </View>}
+          {detail.richBlocks.filter(block => block.kind === "inherited_context").map((block, i) => (
+            <View key={i} style={{ alignSelf: "flex-start", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}>
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{block.summary}</Text>
+            </View>
+          ))}
+          <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, borderRadius: 10, padding: 12, gap: 8 }}>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>提问</Text>
+            {userMarkdown ? <Markdown>{userMarkdown}</Markdown> : !userImages.length && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>（无文本）</Text>}
+            <ImageGallery items={userImages} theme={theme} />
+          </View>
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>回答</Text>
+            {assistantSegments.length > 0 ? assistantSegments.map((seg, i) => {
+              if (seg.kind === "markdown") return <Markdown key={`md-${i}`}>{seg.text}</Markdown>;
+              if (seg.kind === "ui") return <InlineUiRenderer key={`ui-${i}`} nodes={seg.nodes} theme={theme} onActionText={text => drafts.setFollowUpDraft(targetAgentId, text)} onOpenNative={navigation ? openNative : undefined} />;
+              return <View key={`un-${i}`} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 }}>
+                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{seg.label}</Text>
+                {navigation && <Pressable accessibilityRole="button" onPress={openNative}><Text style={{ color: c.accent, fontSize: 12, fontWeight: "500" }}>打开原生会话</Text></Pressable>}
+              </View>;
+            }) : !assistantImages.length && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>暂无回答</Text>}
+            <ImageGallery items={assistantImages} theme={theme} />
+          </View>
+          {detail.richBlocks.some(block => block.kind !== "inherited_context") && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, borderRadius: 10, padding: 12, gap: 6 }}>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>其他富内容</Text>
+            {detail.richBlocks.filter(block => block.kind !== "inherited_context").map((block, i) => <Text key={i} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{block.summary}</Text>)}
+          </View>}
+        </>}
       </View>
     </ScrollView>
     <FollowUpComposer workspaceId={workspaceId} agentId={targetAgentId} displayOrder={card.displayOrder} latestDisplayOrder={latestDisplayOrder} drafts={drafts} theme={theme} navigation={navigation} onAccepted={onAccepted} />

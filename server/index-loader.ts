@@ -63,15 +63,25 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
   const branchEdges = lineage?.branchEdges ?? meta.branchEdges;
   const treeAgentIds = input.agentId ? collectBranchTreeAgentIds(input.agentId, branchEdges) : null;
   const agents: Agent[] = [];
+  const archivedAgentIds = new Set<string>();
   if (treeAgentIds) {
     for (const id of treeAgentIds) {
       try {
         check(deps.signal);
         const agent = (await ctx.paseo.agents.ref(id).refresh())?.agent;
-        if (agent && agent.workspaceId === input.workspaceId && (id === input.agentId || input.includeArchived || !agent.archivedAt)) agents.push(agent);
+        if (agent && agent.workspaceId === input.workspaceId) {
+          if (agent.archivedAt) archivedAgentIds.add(agent.id);
+          if (id === input.agentId || input.includeArchived || !agent.archivedAt) agents.push(agent);
+        }
       } catch (error) { check(deps.signal); if (id === input.agentId) throw error; }
     }
-  } else agents.push(...(await listAgents(ctx, !!input.includeArchived, deps.signal)).filter(a => a.workspaceId === input.workspaceId && (input.includeArchived || !a.archivedAt)));
+  } else {
+    for (const a of await listAgents(ctx, true, deps.signal)) {
+      if (a.workspaceId !== input.workspaceId) continue;
+      if (a.archivedAt) archivedAgentIds.add(a.id);
+      if (input.includeArchived || !a.archivedAt) agents.push(a);
+    }
+  }
   agents.sort((a, b) => Number(b.id === input.priorityAgentId) - Number(a.id === input.priorityAgentId) || b.updatedAt.localeCompare(a.updatedAt));
   const old = new Map((index?.cards ?? []).map(c => [c.cardId, c]));
   const results: Array<{ session: SessionGroup; cards: TurnCard[]; edges: GraphEdge[] }> = new Array(agents.length);
@@ -111,7 +121,10 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
     if (session.agentId === input.agentId || projected.length || !branchEdges.some(e => e.kind === "branch" && e.toAgentId === session.agentId)) continue;
     cards.push({ cardId: `${session.agentId}:root`, agentId: session.agentId, anchorKind: "seq_fallback", providerTurnId: null, epoch: "pending", seqStart: 0, seqEnd: 0, displayOrder: 0, userPreview: session.title || "新分支", assistantPreview: "", modelId: session.currentModelId, modelScope: session.currentModelId ? "session_current" : "unknown", toolCallCount: 0, toolCountPartial: false, toolStatus: "idle", turnStatus: session.lifecycleStatus === "error" ? "failed" : "streaming", sourceKind: "user", hasRichContent: false });
   }
-  const edges = [...loaded.flatMap(r => r.edges), ...branchEdges.filter(e => !treeAgentIds || (e.kind === "branch" && treeAgentIds.has(e.fromAgentId) && treeAgentIds.has(e.toAgentId))).map(e => {
+  const edges = [...loaded.flatMap(r => r.edges), ...branchEdges.filter(e => {
+    if (e.kind === "branch" && !input.includeArchived && archivedAgentIds.has(e.toAgentId)) return false;
+    return !treeAgentIds || (e.kind === "branch" && treeAgentIds.has(e.fromAgentId) && treeAgentIds.has(e.toAgentId));
+  }).map(e => {
     if (e.kind !== "branch") return e;
     const first = cards.filter(c => c.agentId === e.toAgentId).sort((a, b) => a.displayOrder - b.displayOrder || a.seqStart - b.seqStart)[0];
     return first ? { ...e, toCardId: first.cardId } : e;

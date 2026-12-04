@@ -76,18 +76,20 @@ export type CanvasCallbacks = {
   onCardPointerDown?: (cardId: string) => void;
   onViewportResize?: (size: { width: number; height: number }) => void;
 };
-export type CanvasOptions = { camera?: CameraState; colors?: CanvasColors; sessionPositions?: Readonly<Record<string, CardPosition>> };
+export type WheelZoomMode = "modifier" | "direct";
+export type CanvasOptions = { camera?: CameraState; colors?: CanvasColors; sessionPositions?: Readonly<Record<string, CardPosition>>; wheelZoomMode?: WheelZoomMode };
 type CardSize = { width: number; height: number };
 export type DraftBranchEdge = { fromCardId: string; toPos: CardPosition; toHeight?: number; fromOffsetY?: number; dashed: true };
 export type CanvasController = {
   setCamera(camera: CameraState): void;
   renderEdges(edges: readonly GraphEdge[], positions: Readonly<Record<string, CardPosition>>, cardSize: CardSize, draftEdge?: DraftBranchEdge): void;
   setTheme(colors: CanvasColors): void;
+  setWheelZoomMode?(mode: WheelZoomMode): void;
   getViewportSize(): { width: number; height: number };
   cleanup(): void;
 };
 const svgNamespace = "http://www.w3.org/2000/svg";
-const noopController = (): CanvasController => ({ setCamera() {}, renderEdges() {}, setTheme() {}, getViewportSize: () => ({ width: 0, height: 0 }), cleanup() {} });
+const noopController = (): CanvasController => ({ setCamera() {}, renderEdges() {}, setTheme() {}, setWheelZoomMode() {}, getViewportSize: () => ({ width: 0, height: 0 }), cleanup() {} });
 
 export function webDataProps(attrs: Record<string, string>): { dataSet?: Record<string, string> } {
   if (Platform.OS !== "web") return {};
@@ -163,6 +165,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   const previousTransform = world.style.transform, previousOrigin = world.style.transformOrigin;
   let camera = { ...(options.camera ?? { x: 0, y: 0, zoom: 1 }) };
   let colors = options.colors;
+  let wheelZoomMode: WheelZoomMode = options.wheelZoomMode ?? "modifier";
   let latestEdges: readonly GraphEdge[] = [], latestPositions: Readonly<Record<string, CardPosition>> = {}, latestSize: CardSize = { width: DEFAULT_CARD_WIDTH, height: DEFAULT_CARD_HEIGHT }, latestDraft: DraftBranchEdge | undefined;
   let disposed = false, space = false, composing = false;
   let drag: { pointerId: number; x: number; y: number; cardId?: string } | null = null;
@@ -200,7 +203,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
     }
   };
   const wheel: Listener = e => {
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (wheelZoomMode === "modifier" && !e.ctrlKey && !e.metaKey) return;
     if (ancestors(e.target, viewport).some(n => n.getAttribute?.("data-threadmap-scroll") === "true" && canScroll(n, e))) return;
     e.preventDefault();
     const rect = viewport.getBoundingClientRect();
@@ -251,6 +254,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
     setCamera(next) { if (!disposed) { camera = { ...next, zoom: Math.max(0.2, Math.min(2, next.zoom)) }; applyCamera(); } },
     renderEdges(edges, positions, cardSize, draftEdge) { if (!disposed) { latestEdges = edges; latestPositions = positions; latestSize = cardSize; latestDraft = draftEdge; paint(); } },
     setTheme(next) { if (!disposed) { colors = next; paint(); } },
+    setWheelZoomMode(mode) { if (!disposed) wheelZoomMode = mode; },
     getViewportSize() { return disposed ? { width: 0, height: 0 } : size(); },
     cleanup() {
       if (disposed) return; finish(); disposed = true; observer?.disconnect();

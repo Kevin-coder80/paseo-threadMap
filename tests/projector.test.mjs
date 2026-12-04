@@ -20,7 +20,7 @@ test('ordered turns, stable anchors, text fragments and sequential edges', () =>
   const entries = [e(1,'user_message',{text:'first'},'t1'), e(2,'assistant_message',{text:'part one'},'t1'), e(3,'assistant_message',{text:'part two'},'t1'), e(4,'user_message',{text:'second'}), e(5,'assistant_message',{text:'answer'}), e(6,'user_message',{text:'third'})];
   const {cards, edges} = run(entries);
   assert.deepEqual(cards.map(c => c.cardId), ['agent:2:tid:t1','agent:2:seq:4','agent:2:seq:6']);
-  assert.equal(cards[0].assistantPreview, 'part one part two');
+  assert.equal(cards[0].assistantPreview, 'part one\npart two');
   assert.equal(cards[0].anchorKind, 'provider_turn_id');
   assert.equal(cards[1].providerTurnId, null);
   assert.equal(cards[1].anchorKind, 'entry_seq_start');
@@ -62,9 +62,13 @@ test('empty shell groups are omitted and remaining cards and edges are contiguou
 test('Unicode safe bounded previews and markdown cleanup', () => {
   const text = '## 标题\n```js\n' + '🚀👨‍👩‍👧‍👦中文'.repeat(400) + '\n```';
   const card = run([e(1,'user_message',{text},'1'),e(2,'assistant_message',{text},'1')]).cards[0];
-  for (const s of [card.userPreview,card.assistantPreview]) { assert.equal(s.isWellFormed(),true); assert.equal(s.includes('\uFFFD'),false); assert.ok(s.startsWith('标题')); assert.ok(!s.includes('```')); }
-  assert.ok(Array.from(card.userPreview).length <= 240); assert.ok(Array.from(card.assistantPreview).length <= 320);
+  for (const s of [card.userPreview,card.assistantPreview]) { assert.equal(s.isWellFormed(),true); assert.equal(s.includes('\uFFFD'),false); assert.ok(!s.includes('```')); }
+  assert.ok(card.userPreview.startsWith('标题'));
+  assert.ok(card.assistantPreview.startsWith('## 标题'));
+  assert.ok(Array.from(card.userPreview).length <= 240); assert.ok(Array.from(card.assistantPreview).length <= 420);
   assert.ok(Buffer.byteLength(card.userPreview + card.assistantPreview) <= 2048);
+  const withUi = run([e(1,'user_message',{text:'问'},'2'),e(2,'assistant_message',{text:'第一段\n\n```ui\nCard("x", [Button("y")])\n```\n![图](/tmp/a.png)'},'2')]).cards[0];
+  assert.equal(withUi.assistantPreview, '第一段\n\n[图片: 图]');
 });
 
 test('image, error, rich content and explicit lifecycle turns remain visible while standalone metadata groups are dropped', () => {

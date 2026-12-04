@@ -92,7 +92,7 @@ test('agent layouts, cameras, revisions, backups and resets are isolated from ea
 }));
 
 test('registered save-layout and get-graph roundtrip against isolated L1', async () => fresh(async (s,root) => {
-  const handlers=new Map(); const dispose=contribute({handle:(contract,handler)=>handlers.set(contract.name,handler),addHook:()=>()=>{}});
+  const handlers=new Map(); const dispose=contribute({handle:(contract,handler)=>handlers.set(contract.name,handler),addHook:()=>()=>{},registerSettings:()=>({})});
   const save=fileL1MetaStore.savePatch, read=fileL1MetaStore.read, reset=fileL1MetaStore.resetMeta, restore=fileL1MetaStore.restoreLatestBackup, home=process.env.HOME;
   process.env.HOME=root;
   fileL1MetaStore.savePatch=s.savePatch.bind(s); fileL1MetaStore.read=s.read.bind(s); fileL1MetaStore.resetMeta=s.resetMeta.bind(s); fileL1MetaStore.restoreLatestBackup=s.restoreLatestBackup.bind(s);

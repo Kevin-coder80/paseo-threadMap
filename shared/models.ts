@@ -41,6 +41,13 @@ export const GraphEdgeSchema = z.discriminatedUnion("kind", [
 export const BranchCutPointSchema = z.object({ sourceAgentId: id, sourceCardId: id, sourceEpoch: id, sourceSeqEnd: count });
 export const ToolDetailItemSchema = z.object({ callId: id.nullable(), name: z.string(), status: ToolStatusSchema, inputSummary: z.string().nullable(), outputSummary: z.string().nullable(), truncated: z.boolean() });
 export const RichBlockSummarySchema = z.object({ kind: z.string().min(1), summary: z.string() });
+export const TurnImageItemSchema = z.object({
+  id: id,
+  source: z.enum(["user", "assistant"]),
+  uri: z.string().min(1),
+  alt: z.string().optional(),
+  fileName: z.string().optional(),
+});
 export const BranchBudgetSchema = z.object({ estimatedTokens: count, limitTokens: count.nullable(), isEstimated: z.boolean(), exceedsLimit: z.boolean() });
 export const WorkspaceGraphSchema = z.object({
   hostId: id, workspaceId: id, schemaVersion: count, metaRevision: count, metaHealth: MetaHealthSchema,
@@ -66,5 +73,6 @@ export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 export type BranchCutPoint = z.infer<typeof BranchCutPointSchema>;
 export type ToolDetailItem = z.infer<typeof ToolDetailItemSchema>;
 export type RichBlockSummary = z.infer<typeof RichBlockSummarySchema>;
+export type TurnImageItem = z.infer<typeof TurnImageItemSchema>;
 export type BranchBudget = z.infer<typeof BranchBudgetSchema>;
 export type WorkspaceGraph = z.infer<typeof WorkspaceGraphSchema>;

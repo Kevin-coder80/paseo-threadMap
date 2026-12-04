@@ -127,6 +127,38 @@ test('detail finds adjacent standalone inherited plugin notice without reporting
  const result=await getTurnDetail({workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:2,seqEnd:3},m.ctx,{cache:new DetailCache()});
  assert.equal(result.userContent,'你好'); assert.deepEqual(result.richBlocks,[{kind:'inherited_context',summary:'📎 已继承前 2 轮对话上下文'}]);
 });
+test('detail loads user uploaded images and assistant/tool generated images as renderable URIs',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'tm-img-'));
+ try{
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0WQAAAAASUVORK5CYII=','base64');
+  const userImg=join(dir,'upload.png'), genImg=join(dir,'generated.png');
+  await writeFile(userImg,png); await writeFile(genImg,png);
+  const m=mock();
+  m.pages.a=[
+    entry(1,'user_message',{text:'看看图',images:[{id:'u1',fileName:'upload.png',mimeType:'image/png',size:png.length,path:userImg}]},'t'),
+    entry(2,'tool_call',{callId:'img1',name:'image-generator',status:'completed',detail:{type:'unknown',output:`saved to ${genImg}`}},'t'),
+    entry(3,'assistant_message',{text:'![远端图](https://example.com/a.png)'},'t'),
+  ];
+  const result=await getTurnDetail({workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:3},m.ctx,{cache:new DetailCache()});
+  assert.equal(result.images?.length,3);
+  assert.equal(result.images[0].source,'user'); assert.ok(result.images[0].uri.startsWith('data:image/png;base64,')); assert.equal(result.images[0].fileName,'upload.png');
+  assert.equal(result.images[1].source,'assistant'); assert.ok(result.images[1].uri.startsWith('data:image/png;base64,'));
+  assert.equal(result.images[2].source,'assistant'); assert.equal(result.images[2].uri,'https://example.com/a.png'); assert.equal(result.images[2].alt,'远端图');
+ }finally{ await rm(dir,{recursive:true,force:true}); }
+});
+test('archived child branch edge is omitted from active graph so branch count decrements',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'tm-archived-branch-'));
+ try{
+  const m=mock();
+  const l1=new FileL1MetaStore(dir);
+  await l1.addBranchEdge('host','w',{edgeId:'b1',kind:'branch',fromCardId:'a:epoch-1:tid:t1',toCardId:'b:root',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'plugin_branch_create'});
+  await l1.addBranchEdge('host','w',{edgeId:'b2',kind:'branch',fromCardId:'a:epoch-1:tid:t1',toCardId:'arch:root',fromAgentId:'a',toAgentId:'arch',branchMode:'context_branch',evidenceSource:'plugin_branch_create'});
+  const active=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:dir,l1});
+  assert.deepEqual(active.edges.filter(e=>e.kind==='branch').map(e=>e.toAgentId),['b']);
+  const all=await getWorkspaceGraph({workspaceId:'w',agentId:'a',includeArchived:true},m.ctx,{baseDir:dir,l1});
+  assert.deepEqual(all.edges.filter(e=>e.kind==='branch').map(e=>e.toAgentId).sort(),['arch','b']);
+ }finally{ await rm(dir,{recursive:true,force:true}); }
+});
 test('LRU entry and byte limits evict least recently used',()=>{
  const val=x=>({userContent:x,assistantContent:'',tools:[],richBlocks:[],isPartial:false}); const c=new DetailCache(10000,2);c.set('a','w',val('a'));c.set('b','w',val('b'));c.get('a');c.set('c','w',val('c'));assert.equal(c.get('b'),undefined);assert.ok(c.get('a'));c.clear('w');assert.equal(c.get('a'),undefined);
  const small=new DetailCache(160,128);small.set('a','w',val('x'.repeat(20)));small.set('b','w',val('y'.repeat(20)));assert.equal(small.get('a'),undefined);assert.ok(small.get('b'));

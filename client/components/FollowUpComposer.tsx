@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { sendFollowUpRpc } from "../../shared/contracts";
 import type { DraftStore } from "../state/draftStore";
-import { bindComposerSubmit } from "../web";
+import { bindComposerSubmit, webVerticalResizeStyle } from "../web";
 
 type Props = { workspaceId: string; agentId: string; displayOrder: number; latestDisplayOrder: number; drafts: DraftStore; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; onAccepted(): void };
 let operationCounter = 0;
@@ -39,11 +39,16 @@ export function FollowUpComposer({ workspaceId, agentId, displayOrder, latestDis
       } finally { drafts.endSending(agentId); }
     })();
   };
-  return <View style={{ padding: 12, gap: 8, borderTopWidth: 1, borderColor: c.border }}>
-    <Text style={{ color: c.foreground, fontWeight: "600" }}>追问目标：当前会话</Text>
-    {displayOrder < latestDisplayOrder && <Text style={{ color: c.statusWarning, fontWeight: "600" }}>将追加到当前会话末尾（第 {latestDisplayOrder + 1} 轮之后），不会改写第 {displayOrder + 1} 轮历史</Text>}
-    <TextInput ref={input} multiline value={text} onChangeText={value => { drafts.setFollowUpDraft(agentId, value); setText(value); }} editable={!busy} placeholder="输入追问" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, borderColor: c.border, borderWidth: 1, minHeight: 72, padding: 8 }} />
-    {!!message && <View><Text style={{ color: c.statusWarning }}>{message}</Text>{navigation && <Pressable accessibilityRole="button" onPress={() => navigation.openAgent({ agentId })}><Text style={{ color: c.accent }}>打开原生会话</Text></Pressable>}</View>}
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Pressable accessibilityRole="button" disabled={busy || !text.trim()} onPress={() => submitRef.current()}><Text style={{ color: busy || !text.trim() ? c.foregroundMuted : c.accent }}>{busy ? "发送中…" : "发送追问"}</Text></Pressable><Text style={{ color: c.foregroundMuted }}>Ctrl/⌘ + Enter 发送，Enter 换行</Text></View>
+  const canSend = !busy && !!text.trim();
+  return <View style={{ padding: 12, gap: 8, backgroundColor: c.surface1, borderTopWidth: 1, borderColor: c.border }}>
+    {displayOrder < latestDisplayOrder && <Text style={{ color: c.statusWarning, fontSize: 11.5 }}>追问将追加到当前会话末尾（第 {latestDisplayOrder + 1} 轮之后），不改写当前轮历史</Text>}
+    <TextInput ref={input} multiline value={text} onChangeText={value => { drafts.setFollowUpDraft(agentId, value); setText(value); }} editable={!busy} placeholder="向当前会话继续追问…" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 10, minHeight: 60, maxHeight: 360, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, ...webVerticalResizeStyle() }} />
+    {!!message && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}><Text style={{ flex: 1, color: c.statusWarning, fontSize: 12 }}>{message}</Text>{navigation && <Pressable accessibilityRole="button" onPress={() => navigation.openAgent({ agentId })}><Text style={{ color: c.accent, fontSize: 12 }}>打开原生会话</Text></Pressable>}</View>}
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>Ctrl/⌘ + Enter 发送</Text>
+      <Pressable accessibilityRole="button" disabled={!canSend} onPress={() => submitRef.current()} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: canSend ? c.accent : c.surface0, borderWidth: 1, borderColor: canSend ? c.accent : c.border }}>
+        <Text style={{ color: canSend ? c.surface1 : c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{busy ? "发送中…" : "发送追问"}</Text>
+      </Pressable>
+    </View>
   </View>;
 }

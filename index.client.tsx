@@ -1,8 +1,11 @@
 import type { PluginClientContext, PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
 import { INHERITED_CONTEXT_KIND, InheritedContextSchema } from "./shared/inherited-context";
+import { THREADMAP_ICON } from "./shared/icon";
 import { ThreadMapPanel } from "./client/components/ThreadMapPanel";
+import { SettingsScreen } from "./client/components/SettingsScreen";
 import { registerComposerPills } from "./client/composerPills";
+import { bindSettingsOpener } from "./client/state/settingsOpener";
 
 function InheritedContextNotice({ item, theme }: PluginTimelineItemProps<{ summary: string; includedTurns: number }>) {
   const c = theme.colors;
@@ -10,8 +13,10 @@ function InheritedContextNotice({ item, theme }: PluginTimelineItemProps<{ summa
 }
 
 export default function contribute(client: PluginClientContext) {
-  const panel = client.addAgentPanel({ id: "threadmap", title: "脉络图", icon: "GitBranch", locations: ["workspace", "explorer"], Component: ThreadMapPanel });
-  const command = client.addCommandCenterItem({ id: "open-threadmap", title: "打开脉络图", icon: "GitBranch", context: "agent", onSelect({ openPanel }) { openPanel("threadmap"); } });
+  const settingsScreen = client.addSettingsScreen({ id: "threadmap-settings", title: "脉络图", icon: THREADMAP_ICON, Component: SettingsScreen });
+  bindSettingsOpener(() => client.openSettings("threadmap-settings"));
+  const panel = client.addAgentPanel({ id: "threadmap", title: "脉络图", icon: THREADMAP_ICON, locations: ["workspace", "explorer"], Component: ThreadMapPanel });
+  const command = client.addCommandCenterItem({ id: "open-threadmap", title: "打开脉络图", icon: THREADMAP_ICON, context: "agent", onSelect({ openPanel }) { openPanel("threadmap"); } });
   const pills = registerComposerPills(client);
   let timeline: (() => void) | undefined;
   try {
@@ -19,5 +24,5 @@ export default function contribute(client: PluginClientContext) {
   } catch {
     timeline = undefined;
   }
-  return () => { timeline?.(); pills(); command(); panel(); };
+  return () => { bindSettingsOpener(null); timeline?.(); pills(); command(); panel(); settingsScreen(); };
 }

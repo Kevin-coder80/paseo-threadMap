@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getGraphRpc, loadOlderTurnsRpc, getTurnDetailRpc, saveLayoutRpc, recoverMetaRpc, sendFollowUpRpc, previewBranchRpc, createBranchRpc, recoverBranchRpc, watchWorkspaceSubscription } from "./shared/contracts";
+import { threadMapSettings } from "./shared/settings";
 import { getWorkspaceGraph, loadOlderTurns } from "./server/index-loader";
 import { detailCache, getTurnDetail } from "./server/detail-loader";
 import { fileL1MetaStore } from "./server/storage";
@@ -9,6 +10,7 @@ import { createBranch, previewBranch, recoverBranch } from "./server/branch-orch
 import { SyncManager } from "./server/sync-manager";
 
 export default function contribute(server: PluginServerContext) {
+  server.registerSettings(threadMapSettings);
   registerBranchContextHook(server);
   const syncManager = new SyncManager();
   syncManager.attachHooks(server);

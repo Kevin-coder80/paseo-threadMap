@@ -1,12 +1,65 @@
 /// <reference types="node" />
+import { readFile, stat } from "node:fs/promises";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import type { RichBlockSummary, ToolDetailItem } from "../shared/models.js";
+import type { RichBlockSummary, ToolDetailItem, TurnImageItem } from "../shared/models.js";
 import { fetchPage } from "./index-loader.js";
 import { extractDisplayUserText, extractInheritedBadge } from "./projector.js";
 import { inheritedContextSummary } from "../shared/inherited-context.js";
 
 type Input = { workspaceId: string; agentId: string; cardId: string; epoch: string; seqStart: number; seqEnd: number };
-type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; isPartial: boolean; unavailableReason?: string };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; isPartial: boolean; unavailableReason?: string };
+const MAX_DETAIL_IMAGES = 8;
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+};
+
+async function loadLocalImageDataUri(rawPath: string, mimeHint?: string): Promise<string | null> {
+  let filePath = rawPath.trim();
+  if (filePath.startsWith("file://")) {
+    try { filePath = fileURLToPath(filePath); } catch { return null; }
+  }
+  if (!filePath.startsWith("/")) return null;
+  const ext = extname(filePath).toLowerCase();
+  const mime = mimeHint && mimeHint.startsWith("image/") ? mimeHint : IMAGE_MIME_BY_EXT[ext];
+  if (!mime) return null;
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_IMAGE_BYTES) return null;
+    const data = await readFile(filePath);
+    return `data:${mime};base64,${data.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+function extractAssistantImageCandidates(text: string): Array<{ src: string; alt?: string }> {
+  const candidates: Array<{ src: string; alt?: string }> = [];
+  for (const m of text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const src = m[2]?.trim();
+    if (src) candidates.push({ src, alt: m[1]?.trim() || undefined });
+  }
+  for (const m of text.matchAll(/\bImage\(\s*["']([^"']+)["'](?:\s*,\s*["']([^"']*)["'])?/g)) {
+    const src = m[1]?.trim();
+    if (src) candidates.push({ src, alt: m[2]?.trim() || undefined });
+  }
+  return candidates;
+}
+
+function extractImagePathsFromText(text: string): string[] {
+  const found: string[] = [];
+  for (const m of text.matchAll(/(?:file:\/\/)?\/[^\s"'`<>()[\]{},;]+\.(?:png|jpe?g|gif|webp|bmp)\b/gi)) {
+    if (m[0]) found.push(m[0]);
+  }
+  return found;
+}
 export class DetailCache {
   private entries = new Map<string, { workspaceId: string; value: Detail; size: number }>();
   private bytes = 0;
@@ -73,10 +126,36 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
     } catch (error) { if (deps.signal?.aborted) throw error; /* A missing optional notice must not hide the turn. */ }
   }
   const tools = new Map<string, ToolDetailItem>(); let anonymous = 0;
+  const images: TurnImageItem[] = [];
+  const seenImageKeys = new Set<string>();
+  const pendingAssistantCandidates: Array<{ src: string; alt?: string }> = [];
   for (const entry of entries) {
     const item = entry.item;
-    if (item.type === "user_message") { users.push(extractDisplayUserText(item.text)); const badge = extractInheritedBadge(item.text); if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge }); if (item.images?.length) richBlocks.push({ kind: "images", summary: `图片 ${item.images.length} 张，请在原生会话查看` }); }
-    else if (item.type === "assistant_message") assistants.push(item.text);
+    if (item.type === "user_message") {
+      users.push(extractDisplayUserText(item.text));
+      const badge = extractInheritedBadge(item.text);
+      if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge });
+      if (item.images?.length) {
+        let failedCount = 0;
+        for (const img of item.images) {
+          if (images.length >= MAX_DETAIL_IMAGES) { failedCount++; continue; }
+          const key = `user:${img.path || img.id}`;
+          if (seenImageKeys.has(key)) continue;
+          const uri = img.path ? await loadLocalImageDataUri(img.path, img.mimeType) : null;
+          if (uri) {
+            seenImageKeys.add(key);
+            images.push({ id: img.id || `user-img-${images.length}`, source: "user", uri, fileName: img.fileName || undefined });
+          } else {
+            failedCount++;
+          }
+        }
+        if (failedCount > 0) richBlocks.push({ kind: "images", summary: `另有 ${failedCount} 张图片未能内联显示，请在原生会话查看` });
+      }
+    }
+    else if (item.type === "assistant_message") {
+      assistants.push(item.text);
+      pendingAssistantCandidates.push(...extractAssistantImageCandidates(item.text));
+    }
     else if (item.type === "plugin") { const badge = inheritedContextSummary(item); if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge }); else richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` }); }
     else if (item.type === "compaction") richBlocks.push({ kind: "compaction", summary: "上下文压缩记录，请在原生会话查看" });
     else if (item.type === "todo") richBlocks.push({ kind: "todo", summary: `任务列表：${item.items.length} 项，请在原生会话查看` });
@@ -86,9 +165,25 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
       const output = detail.output ?? detail.result ?? (detail.type === "read" ? detail.content : undefined) ?? item.error;
       const inputValue = detail.input ?? (detail.type === "shell" ? detail.command : detail.type === "search" ? detail.query : detail.type === "fetch" ? detail.url : detail.type === "write" ? detail.content : detail.type === "read" || detail.type === "edit" ? detail.filePath : undefined);
       const a = limited(inputValue), b = limited(output);
+      if (b.text) for (const path of extractImagePathsFromText(b.text)) pendingAssistantCandidates.push({ src: path });
       tools.set(id, { callId: item.callId || null, name: item.name || previous?.name || "工具", status: item.status === "running" ? "running" : item.status === "failed" ? "failed" : "idle", inputSummary: a.text ?? previous?.inputSummary ?? null, outputSummary: b.text ?? previous?.outputSummary ?? null, truncated: a.truncated || b.truncated || !!previous?.truncated || detail.truncated === true });
     }
   }
-  const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, isPartial: false };
+  for (const candidate of pendingAssistantCandidates) {
+    if (images.length >= MAX_DETAIL_IMAGES) break;
+    const key = `assistant:${candidate.src}`;
+    if (seenImageKeys.has(key)) continue;
+    let uri: string | null = null;
+    if (/^https?:\/\//i.test(candidate.src) || /^data:image\//i.test(candidate.src)) {
+      uri = candidate.src;
+    } else {
+      uri = await loadLocalImageDataUri(candidate.src);
+    }
+    if (uri) {
+      seenImageKeys.add(key);
+      images.push({ id: `assistant-img-${images.length}`, source: "assistant", uri, alt: candidate.alt });
+    }
+  }
+  const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, ...(images.length ? { images } : {}), isPartial: false };
   if (cache.version(input.workspaceId) === version) cache.set(key, input.workspaceId, result); return result;
 }

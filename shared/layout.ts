@@ -216,31 +216,33 @@ export function computeHorizontalTreeLayout(cards: readonly TurnCard[], edges: r
   return result;
 }
 
-export function placeNewTreeCards(existing: Readonly<Record<string, CardPosition>>, cards: readonly TurnCard[], edges: readonly GraphEdge[], rootAgentId: string): Record<string, CardPosition> {
-  const proposed = computeHorizontalTreeLayout(cards, edges, { rootAgentId });
+export function placeNewTreeCards(existing: Readonly<Record<string, CardPosition>>, cards: readonly TurnCard[], edges: readonly GraphEdge[], rootAgentId: string, cardSize?: { width: number; height: number }): Record<string, CardPosition> {
+  const width = cardSize?.width ?? DEFAULT_CARD_WIDTH, height = cardSize?.height ?? DEFAULT_CARD_HEIGHT;
+  const proposed = computeHorizontalTreeLayout(cards, edges, { rootAgentId, cardWidth: width, cardHeight: height });
   const result = { ...existing };
   const activeIds = new Set(cards.map(c => c.cardId));
-  const overlaps = (p: CardPosition) => Object.entries(result).some(([id, q]) => activeIds.has(id) && p.x < q.x + DEFAULT_CARD_WIDTH && p.x + DEFAULT_CARD_WIDTH > q.x && p.y < q.y + DEFAULT_CARD_HEIGHT && p.y + DEFAULT_CARD_HEIGHT > q.y);
+  const overlaps = (p: CardPosition) => Object.entries(result).some(([id, q]) => activeIds.has(id) && p.x < q.x + width && p.x + width > q.x && p.y < q.y + height && p.y + height > q.y);
   const ordered = [...cards].sort((a, b) => proposed[a.cardId]!.y - proposed[b.cardId]!.y || proposed[a.cardId]!.x - proposed[b.cardId]!.x);
   for (const card of ordered) if (!result[card.cardId]) {
     const previous = orderedCards(cards.filter(c => c.agentId === card.agentId && c.displayOrder < card.displayOrder && result[c.cardId])).at(-1);
     const branch = edges.find(e => e.kind === 'branch' && e.toAgentId === card.agentId && result[e.fromCardId]);
     const parent = branch && branch.kind === 'branch' ? result[branch.fromCardId] : undefined;
-    const p = previous ? { x: result[previous.cardId]!.x + DEFAULT_CARD_WIDTH + 80, y: result[previous.cardId]!.y } : parent ? { x: parent.x + DEFAULT_CARD_WIDTH + 80, y: parent.y + DEFAULT_CARD_HEIGHT + 64 } : { ...proposed[card.cardId]! };
-    while (overlaps(p)) p.y += DEFAULT_CARD_HEIGHT + 64;
+    const p = previous ? { x: result[previous.cardId]!.x + width + 80, y: result[previous.cardId]!.y } : parent ? { x: parent.x + width + 80, y: parent.y + height + 64 } : { ...proposed[card.cardId]! };
+    while (overlaps(p)) p.y += height + 64;
     result[card.cardId] = p;
   }
   return result;
 }
 
-export function computeFocusLatestCamera(cards: readonly TurnCard[], positions: Readonly<Record<string, CardPosition>>, viewport: { width: number; height: number }, options: { rootAgentId: string; zoom?: number; padding?: number }): CameraState {
+export function computeFocusLatestCamera(cards: readonly TurnCard[], positions: Readonly<Record<string, CardPosition>>, viewport: { width: number; height: number }, options: { rootAgentId: string; zoom?: number; padding?: number; cardWidth?: number; cardHeight?: number }): CameraState {
   const zoom = options.zoom ?? 1, padding = Math.max(0, options.padding ?? 48);
+  const width = options.cardWidth ?? DEFAULT_CARD_WIDTH, height = options.cardHeight ?? DEFAULT_CARD_HEIGHT;
   const main = orderedCards(cards.filter(c => c.agentId === options.rootAgentId && positions[c.cardId]));
   if (!main.length) return { x: 0, y: 0, zoom };
   const last = positions[main[main.length - 1]!.cardId]!;
   const left = Math.min(...main.map(c => positions[c.cardId]!.x));
-  const right = Math.max(...main.map(c => positions[c.cardId]!.x + DEFAULT_CARD_WIDTH));
-  return { x: (right - left) * zoom <= viewport.width - padding * 2 ? padding - left * zoom : viewport.width - padding - right * zoom, y: viewport.height / 2 - (last.y + DEFAULT_CARD_HEIGHT / 2) * zoom, zoom };
+  const right = Math.max(...main.map(c => positions[c.cardId]!.x + width));
+  return { x: (right - left) * zoom <= viewport.width - padding * 2 ? padding - left * zoom : viewport.width - padding - right * zoom, y: viewport.height / 2 - (last.y + height / 2) * zoom, zoom };
 }
 
 export interface FitCameraOptions { cardWidth?: number; cardHeight?: number; padding?: number; minZoom?: number; maxZoom?: number }

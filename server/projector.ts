@@ -46,6 +46,20 @@ function preview(text: string, limit: number): string {
   return Array.from(cleaned, c => /^[\uD800-\uDFFF]$/.test(c) ? "\uFFFD" : c).slice(0, limit).join("");
 }
 
+function previewMarkdown(text: string, limit: number): string {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const hadUiBlock = /(?:^|\n)\s*`{3,}(?:ui|app)\b/i.test(normalized);
+  const cleaned = normalized
+    .replace(/(?:^|\n)\s*`{3,}(?:ui|app)\b[^\n]*\n[\s\S]*?(?:\n\s*`{3,}\s*(?=\n|$)|$)/gi, "\n")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt: string) => alt.trim() ? `[图片: ${alt.trim()}]` : "[图片]")
+    .replace(/^\s*(?:`{3,}|~{3,})[^\n]*$/gm, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const out = cleaned || (hadUiBlock ? "（含交互卡片）" : "");
+  return Array.from(out, c => /^[\uD800-\uDFFF]$/.test(c) ? "\uFFFD" : c).slice(0, limit).join("");
+}
+
 function withinBytes(text: string, budget: number): string {
   let result = "";
   let used = 0;
@@ -92,7 +106,7 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     const userText = group.filter(e => e.item.type === "user_message").map(e => extractDisplayUserText(e.item.text ?? "")).join("\n");
     const assistantText = group.filter(e => e.item.type === "assistant_message").map(e => e.item.text ?? "").join("\n");
     const userPreview = withinBytes(preview(userText, 240), 2048);
-    const assistantPreview = withinBytes(preview(assistantText, 320), 2048 - Buffer.byteLength(userPreview, "utf8"));
+    const assistantPreview = withinBytes(previewMarkdown(assistantText, 420), 2048 - Buffer.byteLength(userPreview, "utf8"));
     const explicitStatus = options.turnStatuses?.get(cardId);
     const hasError = group.some(e => e.item.type === "error");
     const hasUserImages = group.some(e => e.item.type === "user_message" && !!e.item.images?.length);

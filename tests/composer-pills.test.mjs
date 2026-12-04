@@ -1,6 +1,11 @@
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { registerComposerPills } from '../client/composerPills.ts';
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/paseo-threadMap/')) return next(specifier.slice(0, -3) + '.ts', context);
+  return next(specifier, context);
+}});
+const { registerComposerPills } = await import('../client/composerPills.ts');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture() {

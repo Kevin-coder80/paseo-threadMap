@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { createBranchRpc, previewBranchRpc, recoverBranchRpc, sendFollowUpRpc } from "../../shared/contracts";
 import type { CardPosition, SessionGroup, TurnCard } from "../../shared/models";
+import { cardDimensionsForSize, type ThreadMapSettings } from "../../shared/settings";
 import { appendQuickWord, DEFAULT_QUICK_WORDS } from "../state/draftStore";
 import type { DraftStore } from "../state/draftStore";
 import { parseRecentTurnCount, previewThenCreate, recoveryActions, verifiedCombination } from "../state/branchFlow";
@@ -13,7 +14,7 @@ import { bindComposerSubmit, webCardShadowStyle, webDataProps, webDragHandleStyl
 import type { InlineMode } from "../state/canvasMath";
 import { sendInlineFollowUp } from "../state/inlineFollowUp";
 
-type Props = { mode: InlineMode; workspaceId: string; card: TurnCard; session?: SessionGroup; position: CardPosition; drafts: DraftStore; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; onClose(): void; onChanged(): void; onHeight(height: number): void };
+type Props = { mode: InlineMode; workspaceId: string; card: TurnCard; session?: SessionGroup; position: CardPosition; drafts: DraftStore; settings?: ThreadMapSettings; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; onClose(): void; onChanged(): void; onHeight(height: number): void };
 type Model = NonNullable<Awaited<ReturnType<ReturnType<typeof usePaseo>["providers"]["listModels"]>>["models"]>[number];
 type Mode = NonNullable<Awaited<ReturnType<ReturnType<typeof usePaseo>["providers"]["listModes"]>>["modes"]>[number];
 let operationCounter = 0;
@@ -23,9 +24,17 @@ export const INLINE_DRAG_ID = "__threadmap_inline_branch__";
 export function InlineBranchCard(props: Props) {
   return props.mode === "followup" ? <InlineFollowUpCard {...props} /> : <InlineContextBranchCard {...props} />;
 }
-function InlineContextBranchCard({ workspaceId, card, session, position, drafts, theme, navigation, onClose, onChanged, onHeight }: Props) {
+function InlineContextBranchCard({ workspaceId, card, session, position, drafts, settings, theme, navigation, onClose, onChanged, onHeight }: Props) {
   const paseo = usePaseo(), previewRpc = useRpc(previewBranchRpc), createRpc = useRpc(createBranchRpc), recoverRpc = useRpc(recoverBranchRpc), c = theme.colors;
-  const [draft, setDraft] = useState(() => drafts.getBranchOptions(card.cardId));
+  const [draft, setDraft] = useState(() => {
+    const existing = drafts.getBranchOptions(card.cardId);
+    if (settings && !existing.prompt && !existing.provider && !existing.operationId) {
+      const next = { ...existing, scope: settings.defaultHandoffScope, recentTurnCount: settings.defaultRecentTurnCount };
+      drafts.setBranchOptions(card.cardId, next);
+      return next;
+    }
+    return existing;
+  });
   const [providers, setProviders] = useState<string[]>([]), [models, setModels] = useState<Model[]>([]), [modes, setModes] = useState<Mode[]>([]);
   const [preview, setPreview] = useState<BranchPreview | null>(null), [message, setMessage] = useState("");
   const [busy, setBusy] = useState(() => drafts.isSending(`branch:${card.cardId}`));
@@ -99,10 +108,13 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
   const choices = (values: { id: string; label: string }[], selected: string, choose: (id: string) => void) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{values.map(v => <Pressable key={v.id} accessibilityRole="button" disabled={locked} onPress={() => choose(v.id)} style={{ borderWidth: 1, borderRadius: 12, padding: 5, borderColor: v.id === selected ? c.accent : c.border }}><Text style={{ color: v.id === selected ? c.accent : c.foreground }}>{v.label}</Text></Pressable>)}</View>;
   const action = (label: string, onPress: () => void, disabled = false) => <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{ padding: 4 }}><Text style={{ color: disabled ? c.foregroundMuted : c.accent }}>{label}</Text></Pressable>;
   const shown = draft.result;
-  return <View onLayout={e => onHeight(e.nativeEvent.layout.height)} {...webDataProps({ threadmapCard: INLINE_DRAG_ID })} style={{ position: "absolute", left: position.x, top: position.y, width: 320, borderStyle: "dashed", borderRadius: 12, borderWidth: 1.5, borderColor: c.accent, backgroundColor: c.surface1, padding: 10, gap: 8, ...webCardShadowStyle(false, c.border) }}>
+  const baseWords = settings?.quickWords ?? [...DEFAULT_QUICK_WORDS];
+  const mergedWords = [...baseWords, ...words.filter(w => !baseWords.includes(w))];
+  const cardWidth = settings ? cardDimensionsForSize(settings.cardSize).width : 320;
+  return <View onLayout={e => onHeight(e.nativeEvent.layout.height)} {...webDataProps({ threadmapCard: INLINE_DRAG_ID })} style={{ position: "absolute", left: position.x, top: position.y, width: cardWidth, borderStyle: "dashed", borderRadius: 12, borderWidth: 1.5, borderColor: c.accent, backgroundColor: c.surface1, padding: 10, gap: 8, ...webCardShadowStyle(false, c.border) }}>
     <View {...webDataProps({ threadmapDragHandle: INLINE_DRAG_ID })} style={{ alignItems: "center", ...webDragHandleStyle() }}><Text style={{ color: c.foregroundMuted }}>···</Text></View>
     <Text style={{ color: c.foreground, fontWeight: "600" }}><Text style={{ color: c.accent }}>●</Text> 新的分支</Text>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{[...DEFAULT_QUICK_WORDS, ...words].map(word => <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, borderColor: c.border }}>{action(word, () => update({ prompt: appendQuickWord(draft.prompt, word) }), locked)}{words.includes(word) && action("×", () => drafts.removeQuickWord(word), locked)}</View>)}{action("+", () => setAdding(!adding), locked)}</View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{mergedWords.map(word => <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, borderColor: c.border }}>{action(word, () => update({ prompt: appendQuickWord(draft.prompt, word) }), locked)}{words.includes(word) && action("×", () => drafts.removeQuickWord(word), locked)}</View>)}{action("+", () => setAdding(!adding), locked)}</View>
     {adding && <View style={{ flexDirection: "row", gap: 4 }}><TextInput value={newWord} onChangeText={setNewWord} placeholder="添加常用词" placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, borderColor: c.border, borderWidth: 1, padding: 4 }} />{action("添加", () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim())}{action("取消", () => { setNewWord(""); setAdding(false); })}</View>}
     {action(`${models.find(m => m.id === draft.model)?.label || draft.model || "选择模型"} · ${draft.scope === "full_until_turn" ? "完整历史" : `最近 ${draft.recentTurnCount} 轮`} ${expanded ? "▴" : "▾"}`, () => setExpanded(!expanded))}
     {expanded && <View style={{ gap: 6 }}><Text style={{ color: c.foregroundMuted }}>Provider</Text>{choices(providers.map(id => ({ id, label: id })), draft.provider, provider => update({ provider, model: "", modeId: "", thinkingOptionId: "" }))}<Text style={{ color: c.foregroundMuted }}>模型 · {verifiedCombination(draft.provider, draft.model) ? "已验证" : "未验证组合"}</Text><ScrollView nestedScrollEnabled {...webDataProps({ threadmapScroll: "true" })} style={{ maxHeight: 136 }}>{choices(models.map(m => ({ id: m.id, label: m.label || m.id })), draft.model, model => update({ model, thinkingOptionId: "" }))}</ScrollView>{!!modes.length && <><Text style={{ color: c.foregroundMuted }}>模式</Text>{choices([{ id: "", label: "默认" }, ...modes.map(m => ({ id: m.id, label: m.label }))], draft.modeId, modeId => update({ modeId }))}</>}{!!models.find(m => m.id === draft.model)?.thinkingOptions?.length && <><Text style={{ color: c.foregroundMuted }}>思考选项</Text>{choices([{ id: "", label: "默认" }, ...models.find(m => m.id === draft.model)!.thinkingOptions!.map(x => ({ id: x.id, label: x.label }))], draft.thinkingOptionId, thinkingOptionId => update({ thinkingOptionId }))}</>}<Text style={{ color: c.foregroundMuted }}>交接范围</Text>{choices([{ id: "full_until_turn", label: "完整历史" }, { id: "recent_k_turns", label: "最近 K 轮" }], draft.scope, scope => update({ scope: scope as BranchDraft["scope"] }))}{draft.scope === "recent_k_turns" && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Text style={{ color: c.foreground }}>最近</Text><TextInput accessibilityLabel="最近轮数" keyboardType="number-pad" editable={!locked} value={recentText} onChangeText={value => { if (!/^\d*$/.test(value)) return; setRecentText(value); const count = parseRecentTurnCount(value); if (count !== null) update({ recentTurnCount: count }); }} onBlur={() => setRecentText(String(drafts.getBranchOptions(card.cardId).recentTurnCount))} style={{ width: 64, color: c.foreground, borderColor: c.border, borderWidth: 1, borderRadius: 6, padding: 4 }} /><Text style={{ color: c.foreground }}>轮</Text></View>}</View>}
