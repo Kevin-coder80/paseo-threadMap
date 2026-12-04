@@ -23,7 +23,6 @@ type WebNode = {
 type WebDocument = { createElementNS(namespace: string, name: string): WebNode; activeElement: WebNode | null };
 type ResizeHandle = { observe(node: WebNode): void; disconnect(): void };
 declare const window: {
-  open(url: string, target: string, features: string): unknown;
   addEventListener(type: string, listener: Listener): void; removeEventListener(type: string, listener: Listener): void;
   ResizeObserver?: new (callback: () => void) => ResizeHandle;
 };

@@ -1,4 +1,4 @@
-import { useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { getGraphRpc, getTurnDetailRpc, loadOlderTurnsRpc } from "../../shared/contracts";
@@ -10,8 +10,6 @@ type Detail = { userContent: string; assistantContent: string; tools: ToolDetail
 let instanceCounter = 0;
 
 export function useGraphData(hostId: string, workspaceId: string, agentId: string, selected: TurnCard | null) {
-  const name = useWorkspace(workspaceId, w => w.title || w.name);
-  const directory = useWorkspace(workspaceId, w => w.directory);
   const getGraph = useRpc(getGraphRpc), getDetail = useRpc(getTurnDetailRpc), getOlder = useRpc(loadOlderTurnsRpc);
   const queryClient = useQueryClient();
   const guard = useRef(new WorkspaceGuard(hostId, workspaceId)).current;
@@ -83,5 +81,5 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
     }
     void queryClient.invalidateQueries({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", current.cardId, current.epoch] });
   }
-  return { name, directory, graph, detail, loadOlder, olderErrors, loadingOlder, setGraph, refreshDetail };
+  return { graph, detail, loadOlder, olderErrors, loadingOlder, setGraph, refreshDetail };
 }

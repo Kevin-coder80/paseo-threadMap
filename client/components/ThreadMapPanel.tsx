@@ -20,7 +20,6 @@ import { CanvasToolbar, type ToolbarSessionItem } from "./CanvasToolbar";
 import { CanvasView } from "./CanvasView";
 import { DetailDrawer } from "./DetailDrawer";
 import { MetaHealthBanner } from "./MetaHealthBanner";
-import { SelectionStore } from "../state/selectionStore";
 import { workspaceDraftStore } from "../state/draftStore";
 
 type WorkspaceAgent = ToolbarSessionItem & { updatedAt: string };
@@ -108,17 +107,14 @@ type ViewProps = PluginWorkspacePanelProps & { agentId: string; workspaceAgents:
 function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAgent, theme, layout, navigation, tab }: ViewProps) {
   const [selected, setSelected] = useState<TurnCard | null>(null);
   const [inlineBranch, setInlineBranch] = useState<{ sourceCard: TurnCard; position: CardPosition; mode: InlineMode } | null>(null);
-  const selection = useRef(new SelectionStore(agentId)).current;
   const drafts = useMemo(() => workspaceDraftStore(host.id, workspaceId), [host.id, workspaceId]);
-  selection.setNativeActiveAgent(agentId);
-  if (!selection.getState().composerTargetAgentId) selection.setComposerTargetAgent(agentId);
   const data = useGraphData(host.id, workspaceId, agentId, selected), graph = data.graph.data, c = theme.colors;
   const settingsState = useSettings(threadMapSettings);
   const prefs = settingsState.status === "ready" ? settingsState.values : DEFAULT_THREADMAP_SETTINGS;
   const cardSize = useMemo(() => cardDimensionsForSize(prefs.cardSize), [prefs.cardSize]);
   const lastCardSizePreset = useRef(prefs.cardSize);
   const persistence = useCanvasPersistence(workspaceId, agentId, graph?.metaRevision, graph?.metaHealth);
-  const recoverMeta = useRpc(recoverMetaRpc), paseo = usePaseo();
+  const recoverMeta = useRpc(recoverMetaRpc);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [positions, setPositions] = useState<Record<string, CardPosition>>({});
   const positionsRef = useRef(positions); positionsRef.current = positions;
@@ -164,7 +160,7 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
     if (state.graph !== graph) data.setGraph(state.graph);
     if (selected && selected.epoch === "pending" && !state.graph.cards.some(c => c.cardId === selected.cardId)) {
       const replacement = state.graph.cards.find(c => c.agentId === selected.agentId && c.displayOrder === 0);
-      if (replacement) { selection.selectCard(replacement.cardId); setSelected(replacement); setHighlightedCardId(replacement.cardId); }
+      if (replacement) { setSelected(replacement); setHighlightedCardId(replacement.cardId); }
     }
     if (selected && events.some(e => e.type === "turn_upsert" && e.card.cardId === selected.cardId)) data.refreshDetail();
     setEvents(old => old.slice(events.length));
@@ -208,7 +204,7 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
     setLocateNotice(""); setInlineBranch({ sourceCard: card, position, mode });
     const nextCamera = cameraForInlineCard(camera, viewportSize, source, position, 280, 24, cardSize);
     if (nextCamera) updateCamera(nextCamera);
-    if (layout.compact) { selection.selectCard(null); setSelected(null); }
+    if (layout.compact) setSelected(null);
   }
   function locate() {
     const targetId = selected?.cardId ?? highlightedCardId;
@@ -229,7 +225,6 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
   function updateCamera(next: CameraState) { setCamera(next); persistence.queuePatch({ camera: next }); }
   function resetZoom() { updateCamera({ ...camera, zoom: 1 }); }
   function stepZoom(delta: number) { const zoom = Math.max(0.2, Math.min(2, Math.round((camera.zoom + delta) * 100) / 100)); const ratio = zoom / camera.zoom; updateCamera({ x: viewportSize.width / 2 - (viewportSize.width / 2 - camera.x) * ratio, y: viewportSize.height / 2 - (viewportSize.height / 2 - camera.y) * ratio, zoom }); }
-  async function archiveBranch(targetId: string) { if (targetId === agentId) throw new Error("不能归档当前主会话"); await paseo.agents.ref(targetId).archive(); await refreshSync(); }
   function fitView() { updateCamera(computeFitCamera(Object.fromEntries(visibleCards.filter(card => positions[card.cardId]).map(card => [card.cardId, positions[card.cardId]])), viewportSize, { maxZoom: 1, minZoom: 0.25, padding: 48, cardWidth: cardSize.width, cardHeight: cardSize.height })); }
   function toggleCollapse(id: string) { const next = new Set(collapsed); if (next.has(id)) { next.delete(id); setUpdatedParents(old => { const value = new Set(old); value.delete(id); return value; }); } else next.add(id); setCollapsed(next); persistence.queuePatch({ collapsedCardIds: [...next] }); }
   async function refreshSync() { const result = await data.graph.refetch(); if (result.data) persistence.syncRevision(result.data.metaRevision); }
@@ -272,8 +267,8 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
       {!!liveNotice && <Text style={{ color: c.statusWarning, padding: 6 }}>{liveNotice}</Text>}
       {(syncWarning || subscription.status === "error" || subscription.status === "closed") && <Text style={{ color: c.statusWarning, padding: 6 }}>{syncWarning || "实时同步已断开，请刷新后重试。"}</Text>}
       <View style={{ flex: 1, flexDirection: layout.compact ? "column" : "row" }}>
-        {(!layout.compact || !selected) && <CanvasView inlineBranch={inlineBranch} workspaceId={workspaceId} drafts={drafts} navigation={navigation} onCloseInline={id => setInlineBranch(old => old?.sourceCard.cardId === id ? null : old)} onInlineChanged={() => { void refreshSync(); }} onInlineDrag={(dx, dy) => setInlineBranch(old => old ? { ...old, position: { x: old.position.x + dx, y: old.position.y + dy } } : old)} theme={theme} settings={prefs} cardSize={cardSize} wheelZoomMode={prefs.wheelZoomMode} rootAgentId={agentId} sessions={graph.sessions} onArchive={archiveBranch} cards={visibleCards} edges={graph.edges} positions={positions} camera={camera} viewportSize={viewportSize} collapsed={collapsed} hiddenCounts={collapse.hiddenCountByCardId} updatedParents={updatedParents} hasPendingPermission={!!olderSession?.hasPendingPermission} onOpenNative={() => navigation?.openAgent({ agentId })} selectedId={selected?.cardId} highlightedCardId={highlightedCardId} onHighlight={setHighlightedCardId} onOpenBranch={targetId => navigation?.openAgent({ agentId: targetId })} onCreateBranch={card => openInlineBranch(card)} olderSession={olderSession} olderLoading={olderSession ? data.loadingOlder[olderSession.agentId] : false} olderError={olderSession ? data.olderErrors[olderSession.agentId] : undefined} onLoadOlder={() => { if (olderSession) void data.loadOlder(olderSession); }} onSelect={card => { selection.selectCard(card.cardId); selection.setComposerTargetAgent(card.agentId); setSelected(card); setHighlightedCardId(card.cardId); }} onToggle={toggleCollapse} onCamera={updateCamera} onResize={size => setViewportSize(old => old.width === size.width && old.height === size.height ? old : size)} onDrag={(id, dx, dy) => { const old = positionsRef.current, p = old[id]; if (p) { const next = { ...old, [id]: { x: p.x + dx, y: p.y + dy } }; positionsRef.current = next; setPositions(next); } }} onDragEnd={id => { const p = positionsRef.current[id]; if (p) persistence.queuePatch({ positions: { [id]: p } }); }} onReset={resetZoom} onFit={fitView} onLocate={locate} />}
-        {selected && <View style={{ flex: 1, minWidth: 320, maxWidth: layout.compact ? undefined : 560 }}><DetailDrawer key={currentCard!.cardId} hasPendingPermission={!!olderSession?.hasPendingPermission} canFollowUp={canFollowUp} followUpDisabledReason={followUpDisabledReason} onFollowUp={openInlineFollowUp} onCreateBranch={() => openInlineBranch(currentCard!, true)} onQuoteBranch={text => openInlineBranch(currentCard!, true, text)} card={currentCard!} theme={theme} navigation={navigation} loading={data.detail.isPending} error={data.detail.error} detail={data.detail.data} retry={() => { void data.detail.refetch(); }} close={() => { selection.selectCard(null); setSelected(null); }} /></View>}
+        {(!layout.compact || !selected) && <CanvasView inlineBranch={inlineBranch} workspaceId={workspaceId} drafts={drafts} navigation={navigation} onCloseInline={id => setInlineBranch(old => old?.sourceCard.cardId === id ? null : old)} onInlineChanged={() => { void refreshSync(); }} onInlineDrag={(dx, dy) => setInlineBranch(old => old ? { ...old, position: { x: old.position.x + dx, y: old.position.y + dy } } : old)} theme={theme} settings={prefs} cardSize={cardSize} wheelZoomMode={prefs.wheelZoomMode} sessions={graph.sessions} cards={visibleCards} edges={graph.edges} positions={positions} camera={camera} viewportSize={viewportSize} collapsed={collapsed} hiddenCounts={collapse.hiddenCountByCardId} updatedParents={updatedParents} selectedId={selected?.cardId} highlightedCardId={highlightedCardId} onHighlight={setHighlightedCardId} onOpenBranch={targetId => navigation?.openAgent({ agentId: targetId })} onCreateBranch={card => openInlineBranch(card)} olderSession={olderSession} olderLoading={olderSession ? data.loadingOlder[olderSession.agentId] : false} olderError={olderSession ? data.olderErrors[olderSession.agentId] : undefined} onLoadOlder={() => { if (olderSession) void data.loadOlder(olderSession); }} onSelect={card => { setSelected(card); setHighlightedCardId(card.cardId); }} onToggle={toggleCollapse} onCamera={updateCamera} onResize={size => setViewportSize(old => old.width === size.width && old.height === size.height ? old : size)} onDrag={(id, dx, dy) => { const old = positionsRef.current, p = old[id]; if (p) { const next = { ...old, [id]: { x: p.x + dx, y: p.y + dy } }; positionsRef.current = next; setPositions(next); } }} onDragEnd={id => { const p = positionsRef.current[id]; if (p) persistence.queuePatch({ positions: { [id]: p } }); }} onReset={resetZoom} onFit={fitView} onLocate={locate} />}
+        {selected && <View style={{ flex: 1, minWidth: 320, maxWidth: layout.compact ? undefined : 560 }}><DetailDrawer key={currentCard!.cardId} hasPendingPermission={!!olderSession?.hasPendingPermission} canFollowUp={canFollowUp} followUpDisabledReason={followUpDisabledReason} onFollowUp={openInlineFollowUp} onCreateBranch={() => openInlineBranch(currentCard!, true)} onQuoteBranch={text => openInlineBranch(currentCard!, true, text)} card={currentCard!} theme={theme} navigation={navigation} loading={data.detail.isPending} error={data.detail.error} detail={data.detail.data} retry={() => { void data.detail.refetch(); }} close={() => setSelected(null)} /></View>}
       </View>
     </>}
   </View>;
