@@ -82,6 +82,12 @@ function WorkspaceHost(props: PluginWorkspacePanelProps) {
     return () => { active = false; unsub(); };
   }, [paseo, props.workspaceId]);
 
+  useEffect(() => {
+    if (!selectedAgentId && workspaceAgents[0]?.id) {
+      setActiveThreadMapAgent(props.workspaceId, workspaceAgents[0].id);
+    }
+  }, [selectedAgentId, workspaceAgents, props.workspaceId]);
+
   const activeAgentId = selectedAgentId ?? workspaceAgents[0]?.id;
   if (!activeAgentId) {
     return <View style={{ flex: 1, padding: 20, backgroundColor: c.surface0 }}>
@@ -156,6 +162,10 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
     positionsRef.current = state.positions; setPositions(state.positions);
     setUpdatedParents(state.updatedParents); setLiveNotice(state.notice); setSyncWarning(state.warning);
     if (state.graph !== graph) data.setGraph(state.graph);
+    if (selected && selected.epoch === "pending" && !state.graph.cards.some(c => c.cardId === selected.cardId)) {
+      const replacement = state.graph.cards.find(c => c.agentId === selected.agentId && c.displayOrder === 0);
+      if (replacement) { selection.selectCard(replacement.cardId); setSelected(replacement); setHighlightedCardId(replacement.cardId); }
+    }
     if (selected && events.some(e => e.type === "turn_upsert" && e.card.cardId === selected.cardId)) data.refreshDetail();
     setEvents(old => old.slice(events.length));
   }, [graph, events]);

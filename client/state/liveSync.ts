@@ -82,6 +82,7 @@ export function applyWorkspaceEvent(state: LiveState, event: WorkspaceEvent): Li
 
 export type ProtectedDetail<T> = { shown: T | undefined; pending: T | undefined };
 export function updateProtectedDetail<T>(state: ProtectedDetail<T>, incoming: T | undefined, selecting: boolean): ProtectedDetail<T> {
+  if (incoming === undefined && state.shown !== undefined) return state;
   return selecting ? { ...state, pending: incoming } : { shown: incoming, pending: undefined };
 }
 export function releaseProtectedDetail<T>(state: ProtectedDetail<T>): ProtectedDetail<T> {

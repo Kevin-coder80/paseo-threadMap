@@ -63,4 +63,5 @@ test('selected text defers body updates and release applies only the newest valu
  assert.equal(value.shown,'original'); assert.equal(value.pending,'latest');
  value=releaseProtectedDetail(value); assert.deepEqual(value,{shown:'latest',pending:undefined});
  assert.equal(updateProtectedDetail(value,'immediate',false).shown,'immediate');
+ assert.equal(updateProtectedDetail({shown:'streaming',pending:undefined},undefined,false).shown,'streaming');
 });

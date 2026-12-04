@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
-import { Image, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
 import type { TurnCard, ToolDetailItem, RichBlockSummary, TurnImageItem } from "../../shared/models";
 import { InlineUiRenderer } from "./InlineUiRenderer";
 import { getActiveSelectionText, hasActiveTextSelection, observeTextSelection, preserveSelectionOnPress } from "../web";
@@ -40,6 +40,7 @@ export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, 
   useEffect(() => observeTextSelection(container, active => { setSelectedText(getActiveSelectionText(content)); if (!active) setProtectedDetail(releaseProtectedDetail); }), []);
   useEffect(() => selectedText ? preserveSelectionOnPress(selectionToolbar) : undefined, [!!selectedText]);
   const detail = protectedDetail.shown;
+  const replying = card.turnStatus === "streaming" || card.toolStatus === "running";
   const userImages = (detail?.images ?? []).filter(img => img.source === "user");
   const assistantImages = (detail?.images ?? []).filter(img => img.source === "assistant");
   const userMarkdown = detail ? sanitizeDetailMarkdown(detail.userContent || "", false) : "";
@@ -68,8 +69,8 @@ export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, 
     </View>}
     <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
       <View ref={content} style={{ gap: 16 }}>
-        {loading && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>正在加载详情…</Text>}
-        {!!error && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 10, padding: 12, gap: 8 }}>
+        {loading && !detail && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>正在加载详情…</Text>}
+        {!!error && !detail && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 10, padding: 12, gap: 8 }}>
           <Text style={{ color: c.statusDanger, fontSize: 13 }}>详情加载失败：{error instanceof Error ? error.message : "源历史不可用"}</Text>
           <View style={{ flexDirection: "row" }}>{pill("重试", retry, { accent: true })}</View>
         </View>}
@@ -97,8 +98,12 @@ export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, 
                 <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{seg.label}</Text>
                 {navigation && <Pressable accessibilityRole="button" onPress={openNative}><Text style={{ color: c.accent, fontSize: 12, fontWeight: "500" }}>打开原生会话</Text></Pressable>}
               </View>;
-            }) : !assistantImages.length && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>暂无回答</Text>}
+            }) : !assistantImages.length && !replying && <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>暂无回答</Text>}
             <ImageGallery items={assistantImages} theme={theme} />
+            {replying && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 }}>
+              <ActivityIndicator size="small" color={c.accent} />
+              <Text style={{ color: c.accent, fontSize: 12 }}>{!assistantSegments.length && card.toolStatus === "running" ? "正在调用工具…" : "正在流式回复…"}</Text>
+            </View>}
           </View>
           {detail.richBlocks.some(block => block.kind !== "inherited_context") && <View style={{ backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, borderRadius: 10, padding: 12, gap: 6 }}>
             <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>其他富内容</Text>

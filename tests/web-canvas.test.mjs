@@ -105,7 +105,8 @@ test('pointer press highlights a card even on its selectable body or drag handle
   const body=new Node('DIV',viewport.ownerDocument);body.setAttribute('data-threadmap-selectable','true');card.appendChild(body);
   viewport.emit('pointerdown',{target:body});assert.deepEqual(hits,['a']);assert.equal(viewport.captured,undefined);
   const handle=new Node('DIV',viewport.ownerDocument);handle.setAttribute('data-threadmap-drag-handle','a');card.appendChild(handle);
-  viewport.emit('pointerdown',{target:handle});assert.deepEqual(hits,['a','a']);viewport.emit('pointerup');c.cleanup();
+  viewport.emit('pointerdown',{target:handle});assert.deepEqual(hits,['a','a']);assert.equal(viewport.style.cursor,'grabbing');viewport.emit('pointerup');assert.equal(viewport.style.cursor,'');
+  viewport.emit('pointerdown',{target:viewport});assert.equal(viewport.style.cursor,'grabbing');viewport.emit('pointerup');assert.equal(viewport.style.cursor,'');c.cleanup();
 });
 
 test('web data attributes are confined to the web bridge',()=>{

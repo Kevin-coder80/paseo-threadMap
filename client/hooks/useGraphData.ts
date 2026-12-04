@@ -29,16 +29,24 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
     return result;
   }, retry: false, gcTime: 0 });
   const card = selected ? graph.data?.cards.find(item => item.cardId === selected.cardId) ?? selected : null;
-  const selectedKey = card ? JSON.stringify([card.cardId, card.epoch, card.seqStart, card.seqEnd]) : null;
+  const cardRef = useRef<TurnCard | null>(card);
+  cardRef.current = card;
+  const selectedKey = card ? JSON.stringify([card.cardId, card.epoch]) : null;
   currentSelection.current = selectedKey;
-  const detail = useQuery({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", card?.cardId, card?.epoch, card?.seqStart, card?.seqEnd], enabled: !!card,
+  const detail = useQuery({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", card?.cardId, card?.epoch], enabled: !!card,
     queryFn: async () => {
-      if (!card) throw new Error("未选择卡片");
-      const t = guard.snapshot(); const cacheKey = JSON.stringify([card.cardId, card.epoch, card.seqStart, card.seqEnd]);
-      const cached = cache.get(workspaceId, cacheKey); if (cached) return cached;
-      const value = await getDetail({ workspaceId, agentId: card.agentId, cardId: card.cardId, epoch: card.epoch, seqStart: card.seqStart, seqEnd: card.seqEnd });
-      if (!guard.isCurrent(t) || currentSelection.current !== cacheKey) throw new Error("过期的详情响应");
-      if (!value.isPartial) cache.set(workspaceId, cacheKey, value);
+      const current = cardRef.current;
+      if (!current) throw new Error("未选择卡片");
+      const t = guard.snapshot();
+      const selectionKey = JSON.stringify([current.cardId, current.epoch]);
+      const cacheKey = JSON.stringify([current.cardId, current.epoch, current.seqStart, current.seqEnd]);
+      if (current.turnStatus === "completed") {
+        const cached = cache.get(workspaceId, cacheKey);
+        if (cached) return cached;
+      }
+      const value = await getDetail({ workspaceId, agentId: current.agentId, cardId: current.cardId, epoch: current.epoch, seqStart: current.seqStart, seqEnd: current.seqEnd });
+      if (!guard.isCurrent(t) || currentSelection.current !== selectionKey) throw new Error("过期的详情响应");
+      if (current.turnStatus === "completed" && !value.isPartial) cache.set(workspaceId, cacheKey, value);
       return value;
     }, retry: false, gcTime: 0, staleTime: Infinity });
   async function loadOlder(session: SessionGroup) {
@@ -55,9 +63,25 @@ export function useGraphData(hostId: string, workspaceId: string, agentId: strin
     finally { if (guard.isCurrent(t)) setLoadingOlder(v => ({ ...v, [session.agentId]: false })); }
   }
   function setGraph(next: WorkspaceGraph) { queryClient.setQueryData<WorkspaceGraph>(graphKey, next); }
+  const refetchPending = useRef(false);
+  useEffect(() => {
+    if (!detail.isFetching && refetchPending.current) {
+      refetchPending.current = false;
+      const current = cardRef.current;
+      if (current) {
+        void queryClient.invalidateQueries({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", current.cardId, current.epoch] });
+      }
+    }
+  }, [detail.isFetching, queryClient, hostId, workspaceId, instance, token.viewGeneration]);
   function refreshDetail() {
-    cache.clear(workspaceId);
-    void queryClient.invalidateQueries({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail"] });
+    const current = cardRef.current;
+    if (!current) return;
+    if (current.turnStatus === "completed") cache.clear(workspaceId);
+    if (detail.isFetching) {
+      refetchPending.current = true;
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ["threadmap", hostId, workspaceId, instance, token.viewGeneration, "detail", current.cardId, current.epoch] });
   }
   return { name, directory, graph, detail, loadOlder, olderErrors, loadingOlder, setGraph, refreshDetail };
 }

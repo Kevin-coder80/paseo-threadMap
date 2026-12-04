@@ -152,7 +152,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   const edgeGroup = viewport.ownerDocument.createElementNS(svgNamespace, "g");
   svg.appendChild(edgeGroup);
   viewport.insertBefore(svg, viewport.firstChild);
-  const previousTransform = world.style.transform, previousOrigin = world.style.transformOrigin;
+  const previousTransform = world.style.transform, previousOrigin = world.style.transformOrigin, previousCursor = viewport.style.cursor;
   let camera = { ...(options.camera ?? { x: 0, y: 0, zoom: 1 }) };
   let colors = options.colors;
   let wheelZoomMode: WheelZoomMode = options.wheelZoomMode ?? "modifier";
@@ -212,6 +212,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
     const cardId = handle?.getAttribute("data-threadmap-drag-handle") || undefined;
     if (!cardId && e.button !== 1 && !space && e.target !== viewport && e.target !== world && e.target?.getAttribute?.("data-threadmap-canvas") !== "true") return;
     drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, ...(cardId ? { cardId } : {}) };
+    viewport.style.cursor = "grabbing";
     viewport.setPointerCapture?.(e.pointerId); e.preventDefault();
   };
   const move: Listener = e => {
@@ -223,6 +224,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   const finish = () => {
     if (!drag) return;
     const ended = drag; drag = null;
+    viewport.style.cursor = previousCursor ?? "";
     if (viewport.hasPointerCapture?.(ended.pointerId)) viewport.releasePointerCapture?.(ended.pointerId);
     if (ended.cardId) callbacks.onCardDragEnd?.(ended.cardId);
   };
@@ -252,7 +254,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
       viewport.removeEventListener("pointerup", up); viewport.removeEventListener("pointercancel", up); viewport.removeEventListener("lostpointercapture", up);
       window.removeEventListener("keydown", keydown); window.removeEventListener("keyup", keyup); window.removeEventListener("blur", blur);
       window.removeEventListener("compositionstart", compositionStart); window.removeEventListener("compositionend", compositionEnd); window.removeEventListener("resize", resize);
-      viewport.removeChild(svg); world.style.transform = previousTransform; world.style.transformOrigin = previousOrigin;
+      viewport.removeChild(svg); world.style.transform = previousTransform; world.style.transformOrigin = previousOrigin; viewport.style.cursor = previousCursor ?? "";
     },
   };
 }
