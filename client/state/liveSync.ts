@@ -1,6 +1,6 @@
 import type { WorkspaceEvent } from '../../shared/contracts.js';
 import type { CameraState, CardPosition, GraphEdge, TurnCard, WorkspaceGraph } from '../../shared/models.js';
-import { collectBranchTreeAgentIds, computeCollapsedState, placeNewTreeCards } from '../../shared/layout.js';
+import { computeCollapsedState, placeNewTreeCards } from '../../shared/layout.js';
 import { migrateAnchoredPositions } from '../../shared/anchor-migration.js';
 
 export type LiveState = {
@@ -30,7 +30,7 @@ function updateParents(state: LiveState, graph: WorkspaceGraph, changedId: strin
 }
 export function applyWorkspaceEvent(state: LiveState, event: WorkspaceEvent): LiveState {
   const agentId = state.agentId;
-  const tree = collectBranchTreeAgentIds(agentId, state.graph.edges);
+  const tree = new Set([agentId]);
   if (event.type === 'sync_warning') return { ...state, warning: event.message };
   if (event.type === 'agent_epoch_reset') {
     if (!tree.has(event.agentId)) return state;

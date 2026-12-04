@@ -7,7 +7,7 @@ registerHooks({resolve(specifier,context,next) {
   return next(specifier,context);
 }});
 globalThis.__mockPlatform={OS:'web'};
-const {mountInfiniteCanvas,bindCanvasShortcuts,bindComposerSubmit,webDataProps,webElevatedStyle,webDragHandleStyle,webDotGridStyle,webCardShadowStyle,hasActiveTextSelection,observeTextSelection}=await import('../client/web.ts');
+const {mountInfiniteCanvas,bindCanvasShortcuts,bindComposerSubmit,webDataProps,webDragHandleStyle,webDotGridStyle,webCardShadowStyle,hasActiveTextSelection,observeTextSelection}=await import('../client/web.ts');
 class Node {
   constructor(tag='DIV', doc=null) { Object.assign(this,{tagName:tag,ownerDocument:doc,style:{},parentElement:null,children:[],attrs:{},listeners:new Map(),scrollTop:0,scrollLeft:0,scrollHeight:0,scrollWidth:0,clientHeight:0,clientWidth:0}); }
   get firstChild(){return this.children[0]??null;}
@@ -110,9 +110,9 @@ test('pointer press highlights a card even on its selectable body or drag handle
 
 test('web data attributes are confined to the web bridge',()=>{
   assert.deepEqual(webDataProps({threadmapDragHandle:'a'}),{dataSet:{threadmapDragHandle:'a'}});
-  assert.equal(webElevatedStyle(true,'accent').boxShadow,'0px 6px 18px accent');assert.deepEqual(webElevatedStyle(false,'accent'),{});assert.equal(webDragHandleStyle().cursor,'grab');
+  assert.equal(webDragHandleStyle().cursor,'grab');
   assert.match(webDotGridStyle('theme-border').backgroundImage,/radial-gradient\(theme-border/); assert.equal(webCardShadowStyle(true,'theme-border').boxShadow,'0 8px 24px theme-border'); assert.equal(webCardShadowStyle(false,'theme-border').boxShadow,'0 3px 12px theme-border');
-  globalThis.__mockPlatform.OS='ios';try { assert.deepEqual(webDataProps({threadmapCanvas:'true'}),{}); assert.deepEqual(webElevatedStyle(true,'accent'),{}); assert.deepEqual(webDragHandleStyle(),{}); assert.deepEqual(webDotGridStyle('x'),{}); assert.deepEqual(webCardShadowStyle(true,'x'),{}); } finally {globalThis.__mockPlatform.OS='web';}
+  globalThis.__mockPlatform.OS='ios';try { assert.deepEqual(webDataProps({threadmapCanvas:'true'}),{}); assert.deepEqual(webDragHandleStyle(),{}); assert.deepEqual(webDotGridStyle('x'),{}); assert.deepEqual(webCardShadowStyle(true,'x'),{}); } finally {globalThis.__mockPlatform.OS='web';}
 });
 
 test('composer protects IME and submits only Ctrl or Meta Enter',()=>{

@@ -91,6 +91,14 @@ test('throttled updates are merged and filtered by agent', async () => {
  await f.manager.dispose();
 });
 
+test('initial sync of an idle historical session keeps the latest turn completed instead of streaming', async () => {
+ const f=fake(); f.agents[0].status='idle';
+ const s=f.subscribe('a'); await until(()=>s.events.some(e=>e.type==='turn_upsert'));
+ const latest=s.events.filter(e=>e.type==='turn_upsert').at(-1).card;
+ assert.equal(latest.turnStatus,'completed');
+ await f.manager.dispose();
+});
+
 test('hooks route only active workspace, idle does not complete a turn, explicit after does', async () => {
  const f=fake(); const s=f.subscribe('a'); await until(()=>s.events.some(e=>e.type==='turn_upsert'));
  const agent={id:'a',workspaceId:'w'}; const other={id:'a',workspaceId:'other'};
@@ -139,15 +147,15 @@ test('cleanup waits for timeline readiness before calling unsubscribe', async ()
  assert.ok(f.releases.includes('a')); await f.manager.dispose();
 });
 
-test('root subscription includes child and grandchild but excludes parent and unrelated timelines', async () => {
+test('root subscription streams only its own timeline and outgoing branch links', async () => {
  const edge=(id,from,to)=>({edgeId:id,kind:'branch',fromAgentId:from,toAgentId:to,fromCardId:from+'-card',toCardId:to+'-card',branchMode:'context_branch',evidenceSource:'lineage'});
  const f=fake({edges:[edge('incoming','p','a'),edge('outgoing','a','b'),edge('grandchild','b','c'),edge('unrelated','x','y')]});
  for (const id of ['c','p','x','y']) { f.agents.push({...f.agents[0],id}); f.epoch[id]='e1'; f.rows[id]=[item(1,id,id+'1')]; }
  const s=f.subscribe('a');
- await until(()=>['a','b','c'].every(id=>s.events.some(e=>e.type==='turn_upsert'&&e.card.agentId===id)));
- assert.deepEqual(s.events.filter(e=>e.type==='edge_upsert').map(e=>e.edge.edgeId).sort(),['grandchild','outgoing']);
- assert.deepEqual([...f.handlers.keys()].sort(),['a','b','c']);
- assert.ok(s.events.filter(e=>e.type==='turn_upsert').every(e=>['a','b','c'].includes(e.card.agentId)));
+ await until(()=>s.events.some(e=>e.type==='turn_upsert'&&e.card.agentId==='a'));
+ assert.deepEqual(s.events.filter(e=>e.type==='edge_upsert').map(e=>e.edge.edgeId),['outgoing']);
+ assert.deepEqual([...f.handlers.keys()],['a']);
+ assert.ok(s.events.filter(e=>e.type==='turn_upsert').every(e=>e.card.agentId==='a'));
  await f.manager.dispose();
 });
 

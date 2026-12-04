@@ -23,6 +23,8 @@ export interface ProjectTimelineOptions {
   sessionCurrentModelId: string | null;
   existingCards?: ReadonlyMap<string, TurnCard>;
   activeTurnId?: string | null;
+  /** Session lifecycle status ("running" | "idle" | "error" | "closed"); non-running sessions never keep stale streaming turns. */
+  sessionLifecycleStatus?: string | null;
   /** Explicit lifecycle evidence, keyed by cardId; never inferred from tool cancellation. */
   turnStatuses?: ReadonlyMap<string, TurnStatus>;
 }
@@ -75,16 +77,26 @@ function withinBytes(text: string, budget: number): string {
 /** Projects one ordered page. The caller decides whether its boundaries are complete. */
 export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnCard[]; edges: GraphEdge[] } {
   const groups: TimelineEntry[][] = [];
+  const groupsByTurnId = new Map<string, TimelineEntry[]>();
   for (const entry of options.entries) {
     const turnId = entry.turnId || null;
+    if (turnId) {
+      const existing = groupsByTurnId.get(turnId);
+      if (existing) { existing.push(entry); continue; }
+      const next = [entry];
+      groups.push(next);
+      groupsByTurnId.set(turnId, next);
+      continue;
+    }
     const group = groups[groups.length - 1];
     const currentId = group?.[0].turnId || null;
-    if (!group || (turnId !== currentId) || (!turnId && entry.item.type === "user_message")) {
+    if (!group || currentId !== null || entry.item.type === "user_message") {
       groups.push([entry]);
     } else {
       group.push(entry);
     }
   }
+  const sessionCanStream = !options.sessionLifecycleStatus || options.sessionLifecycleStatus === "running";
 
   const cards: TurnCard[] = groups.flatMap((group, index): TurnCard[] => {
     const first = group[0];
@@ -102,7 +114,7 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
       else anonymous.push(item.status ?? "");
     }
     const statuses = [...calls.values(), ...anonymous];
-    const toolStatus: ToolStatus = statuses.includes("running") ? "running" : statuses.includes("failed") ? "failed" : "idle";
+    const toolStatus: ToolStatus = sessionCanStream && statuses.includes("running") ? "running" : statuses.includes("failed") ? "failed" : "idle";
     const userText = group.filter(e => e.item.type === "user_message").map(e => extractDisplayUserText(e.item.text ?? "")).join("\n");
     const assistantText = group.filter(e => e.item.type === "assistant_message").map(e => e.item.text ?? "").join("\n");
     const userPreview = withinBytes(preview(userText, 240), 2048);
@@ -114,7 +126,7 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     if (!userText.trim() && !assistantText.trim() && statuses.length === 0 && !hasError && !hasUserImages) return [];
     const turnStatus: TurnStatus = explicitStatus === "failed" || (hasError && !assistantText.trim()) ? "failed"
       : explicitStatus === "canceled" || explicitStatus === "interrupted" ? explicitStatus
-      : toolStatus === "running" || (!!turnId && options.activeTurnId === turnId) ? "streaming"
+      : sessionCanStream && (toolStatus === "running" || (!!turnId && options.activeTurnId === turnId)) ? "streaming"
       : explicitStatus ?? "completed";
     return [{
       cardId, agentId: options.agentId, epoch: options.epoch,

@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { THREADMAP_ICON } from "../shared/icon.js";
+import { setActiveThreadMapAgent } from "./state/activeAgentStore.js";
 
 type Agent = { id: string; workspaceId?: string | null; archivedAt?: string | null };
 type Update = { kind: "upsert"; agent: Agent } | { kind: "remove"; agentId: string };
@@ -21,7 +22,7 @@ export function registerComposerPills(client: PluginClientContext): () => void {
     remove(id);
     const registration = client.addComposerPill({ id: "open-threadmap", workspaceId, agentId: id, button: {
       title: "脉络图", label: "脉络图", icon: THREADMAP_ICON,
-      behavior: { kind: "action", onPress() { client.openPanel("threadmap", { workspaceId, agentId: id }); } },
+      behavior: { kind: "action", onPress() { setActiveThreadMapAgent(workspaceId, id); client.openPanel("threadmap", { workspaceId }); } },
     } });
     pills.set(id, { workspaceId, remove: () => registration.remove() });
   }

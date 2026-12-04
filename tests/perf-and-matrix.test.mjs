@@ -10,7 +10,7 @@ registerHooks({resolve(specifier, context, next) {
   return next(specifier, context);
 }});
 const { projectTimeline } = await import('../server/projector.ts');
-const { computeWrappedRowLayout, placeNewWrappedCards } = await import('../shared/layout.ts');
+const { computeHorizontalTreeLayout, placeNewTreeCards } = await import('../shared/layout.ts');
 const { cardsInViewport } = await import('../client/state/canvasMath.ts');
 const { DraftStore } = await import('../client/state/draftStore.ts');
 const { WorkspaceGuard } = await import('../client/state/workspaceGuard.ts');
@@ -22,22 +22,23 @@ const { createBranch } = await import('../server/branch-orchestrator.ts');
 const entry = (seq,type,text,turnId) => ({seqStart:seq,seqEnd:seq,turnId,item:{type,text}});
 const entries = Array.from({length:1000},(_,i)=>[entry(i*2+1,'user_message',`question ${i}`,`t${i}`),entry(i*2+2,'assistant_message',`answer ${i}`,`t${i}`)]).flat();
 
-test('1000 turns: projection, production placement, wrapped layout and 60 culling frames', t => {
+test('1000 turns: projection, horizontal layout, placement and 60 culling frames', t => {
  const start=performance.now();
- const cards=projectTimeline({agentId:'a',epoch:'e1',entries,isLatestTurn:true,sessionCurrentModelId:null}).cards;
+ const projected=projectTimeline({agentId:'a',epoch:'e1',entries,isLatestTurn:true,sessionCurrentModelId:null});
+ const cards=projected.cards, edges=projected.edges;
  const projectionMs=performance.now()-start;
- const layoutStart=performance.now(); const grid=computeWrappedRowLayout(cards); const layoutMs=performance.now()-layoutStart;
- const placementStart=performance.now(); const positions=placeNewWrappedCards({},cards); const placementMs=performance.now()-placementStart;
+ const layoutStart=performance.now(); const grid=computeHorizontalTreeLayout(cards,edges,{rootAgentId:'a'}); const layoutMs=performance.now()-layoutStart;
+ const placementStart=performance.now(); const positions=placeNewTreeCards({},cards,edges,'a'); const placementMs=performance.now()-placementStart;
  const viewport={width:1440,height:900}; const firstStart=performance.now();
- const first=cardsInViewport(cards,positions,{x:0,y:-2200,zoom:.6},viewport); const firstCullMs=performance.now()-firstStart;
+ const first=cardsInViewport(cards,positions,{x:-6000,y:0,zoom:.6},viewport); const firstCullMs=performance.now()-firstStart;
  const initialTotalMs=projectionMs+layoutMs+placementMs+firstCullMs;
  const frames=[]; const counts=[];
- for(let i=0;i<60;i++) {const camera={x:-i*2,y:-2200-i*3,zoom:.6+Math.sin(i/10)*.015};const begin=performance.now();const result=cardsInViewport(cards,positions,camera,viewport);frames.push(performance.now()-begin);counts.push(result.length);}
+ for(let i=0;i<60;i++) {const camera={x:-6000-i*20,y:0,zoom:.6+Math.sin(i/10)*.015};const begin=performance.now();const result=cardsInViewport(cards,positions,camera,viewport);frames.push(performance.now()-begin);counts.push(result.length);}
  const averageFrameMs=frames.reduce((a,b)=>a+b,0)/frames.length; const equivalentFps=1000/averageFrameMs;
- const metrics={cards:cards.length,entries:entries.length,viewport:'1440x900',bufferScreens:1,zoom:0.6,visibleFirst:first.length,visibleMin:Math.min(...counts),visibleMax:Math.max(...counts),projectionMs,wrappedLayoutMs:layoutMs,productionPlacementMs:placementMs,firstCullMs,initialTotalMs,frames:frames.length,averageFrameMs,equivalentFps};
+ const metrics={cards:cards.length,entries:entries.length,viewport:'1440x900',bufferScreens:1,zoom:0.6,visibleFirst:first.length,visibleMin:Math.min(...counts),visibleMax:Math.max(...counts),projectionMs,horizontalLayoutMs:layoutMs,productionPlacementMs:placementMs,firstCullMs,initialTotalMs,frames:frames.length,averageFrameMs,equivalentFps};
  t.diagnostic('PERF_JSON '+JSON.stringify(metrics));
  assert.equal(cards.length,1000);assert.equal(Object.keys(grid).length,1000);assert.equal(Object.keys(positions).length,1000);
- assert.ok(first.length>=60 && first.length<=180,`visible=${first.length}`);
+ assert.ok(first.length>=5 && first.length<=40,`visible=${first.length}`);
  assert.ok(projectionMs<1500,`projection=${projectionMs}`);assert.ok(layoutMs<1500,`layout=${layoutMs}`);
  assert.ok(initialTotalMs<2000,`initialTotal=${initialTotalMs}`);assert.ok(equivalentFps>=30,`fps=${equivalentFps}`);
 });

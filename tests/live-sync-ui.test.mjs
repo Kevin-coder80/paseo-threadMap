@@ -44,22 +44,17 @@ test('edge and permission/archive updates preserve user selection and camera',()
  s=applyWorkspaceEvent(s,{type:'session_status',session:{...session,isArchived:true,hasPendingPermission:true,lifecycleStatus:'running'}});
  assert.equal(s.graph.sessions[0].isArchived,true); assert.equal(s.graph.sessions[0].hasPendingPermission,true); assert.equal(s.selectedCardId,'old2'); assert.equal(s.camera,initial);
  const grandchild={...edge,edgeId:'grandchild',fromAgentId:'b',toAgentId:'c',fromCardId:'b1',toCardId:'c1'};
- s=applyWorkspaceEvent(s,{type:'edge_upsert',edge:grandchild}); assert.ok(s.graph.edges.some(e=>e.edgeId==='grandchild'));
+ assert.equal(applyWorkspaceEvent(s,{type:'edge_upsert',edge:grandchild}),s);
  const irrelevant={...edge,edgeId:'unrelated',fromAgentId:'x',toAgentId:'y'}; assert.equal(applyWorkspaceEvent(s,{type:'edge_upsert',edge:irrelevant}),s);
 });
 
-test('real branch turn replaces pending root and preserves position and edge',()=>{
+test('single session live sync ignores foreign child turn_upsert while preserving outgoing branch link',()=>{
  let s=state();
- const pending={...card('b:root',0,'pending','b'),anchorKind:'seq_fallback',turnStatus:'streaming'};
  const edge={edgeId:'branch',kind:'branch',fromCardId:'old1',toCardId:'b:root',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
- s.graph.cards.push(pending); s.graph.edges.push(edge); s.positions['b:root']={x:721,y:315};
- s=applyWorkspaceEvent(s,{type:'turn_upsert',card:card('b:real',0,'epoch','b')});
- assert.equal(s.graph.cards.some(c=>c.cardId==='b:root'),false); assert.ok(s.graph.cards.some(c=>c.cardId==='b:real'));
- assert.deepEqual(s.positions['b:real'],{x:721,y:315}); assert.equal(s.positions['b:root'],undefined);
- assert.equal(s.graph.edges.find(e=>e.edgeId==='branch').toCardId,'b:real');
- // A subsequent raw L1 edge_upsert with ':root' must not overwrite the resolved real card target
  s=applyWorkspaceEvent(s,{type:'edge_upsert',edge});
- assert.equal(s.graph.edges.find(e=>e.edgeId==='branch').toCardId,'b:real');
+ assert.equal(s.graph.edges.find(e=>e.edgeId==='branch').toAgentId,'b');
+ const afterForeign=applyWorkspaceEvent(s,{type:'turn_upsert',card:card('b:real',0,'epoch','b')});
+ assert.equal(afterForeign,s);
 });
 
 test('selected text defers body updates and release applies only the newest value',()=>{

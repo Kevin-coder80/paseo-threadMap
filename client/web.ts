@@ -1,4 +1,4 @@
-import { Linking, Platform } from "react-native";
+import { Platform } from "react-native";
 import type { ViewStyle } from "react-native";
 import type { CameraState, CardPosition, GraphEdge } from "../shared/models.js";
 import { DEFAULT_CARD_HEIGHT, DEFAULT_CARD_WIDTH } from "../shared/layout.js";
@@ -96,11 +96,6 @@ export function webDataProps(attrs: Record<string, string>): { dataSet?: Record<
   return { dataSet: attrs };
 }
 
-export function webElevatedStyle(elevated: boolean, accentColor: string) {
-  if (Platform.OS !== "web" || !elevated) return {};
-  return { boxShadow: `0px 6px 18px ${accentColor}` };
-}
-
 export function webDotGridStyle(dotColor: string): ViewStyle {
   if (Platform.OS !== "web") return {};
   return { backgroundImage: `radial-gradient(${dotColor} 1px, transparent 1px)`, backgroundSize: "24px 24px" } as unknown as ViewStyle;
@@ -118,11 +113,6 @@ export function webDragHandleStyle() {
 export function webVerticalResizeStyle(): ViewStyle {
   if (Platform.OS !== "web") return {};
   return { resize: "vertical", overflow: "auto" } as unknown as ViewStyle;
-}
-
-export async function openExternal(url: string): Promise<void> {
-  if (Platform.OS !== "web") { await Linking.openURL(url); return; }
-  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 function zoomAt(camera: CameraState, x: number, y: number, delta: number): CameraState {

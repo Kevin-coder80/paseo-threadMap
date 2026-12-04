@@ -2,7 +2,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { GraphEdge, SessionGroup, TimelineCursor, TurnCard } from "../shared/models.js";
 import { projectTimeline } from "./projector.js";
-import { collectBranchTreeAgentIds } from "../shared/layout.js";
 import { FileL1MetaStore, fileL1MetaStore, readPreviewIndex, writePreviewIndex } from "./storage.js";
 import type { L1MetaStore } from "./storage.js";
 
@@ -61,19 +60,22 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
   const store = deps.l1 ?? (deps.baseDir ? new FileL1MetaStore(deps.baseDir) : fileL1MetaStore);
   const [index, meta, lineage] = await Promise.all([readPreviewIndex(hostId, input.workspaceId, deps.baseDir), store.read(hostId, input.workspaceId, input.agentId), input.agentId ? store.read(hostId, input.workspaceId) : Promise.resolve(null)]);
   const branchEdges = lineage?.branchEdges ?? meta.branchEdges;
-  const treeAgentIds = input.agentId ? collectBranchTreeAgentIds(input.agentId, branchEdges) : null;
   const agents: Agent[] = [];
   const archivedAgentIds = new Set<string>();
-  if (treeAgentIds) {
-    for (const id of treeAgentIds) {
-      try {
-        check(deps.signal);
-        const agent = (await ctx.paseo.agents.ref(id).refresh())?.agent;
-        if (agent && agent.workspaceId === input.workspaceId) {
-          if (agent.archivedAt) archivedAgentIds.add(agent.id);
-          if (id === input.agentId || input.includeArchived || !agent.archivedAt) agents.push(agent);
-        }
-      } catch (error) { check(deps.signal); if (id === input.agentId) throw error; }
+  if (input.agentId) {
+    check(deps.signal);
+    const rootAgent = (await ctx.paseo.agents.ref(input.agentId).refresh())?.agent;
+    if (rootAgent && rootAgent.workspaceId === input.workspaceId) agents.push(rootAgent);
+    // Only inspect outgoing branch targets' archive status so archived child branches decrement the badge without rendering child cards on this canvas.
+    if (!input.includeArchived) {
+      const targetIds = new Set(branchEdges.filter(e => e.kind === "branch" && e.fromAgentId === input.agentId && e.toAgentId !== input.agentId).map(e => e.toAgentId));
+      for (const targetId of targetIds) {
+        try {
+          check(deps.signal);
+          const target = (await ctx.paseo.agents.ref(targetId).refresh())?.agent;
+          if (target?.archivedAt) archivedAgentIds.add(targetId);
+        } catch (error) { check(deps.signal); }
+      }
     }
   } else {
     for (const a of await listAgents(ctx, true, deps.signal)) {
@@ -109,7 +111,7 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
       }
       const parent = parentOf(agent);
       const model = agent.runtimeInfo?.model ?? agent.model ?? null;
-      const projection = projectTimeline({ agentId: agent.id, epoch: tail.epoch, entries: [...entries.values()].sort((a, b) => a.seqStart - b.seqStart || a.seqEnd - b.seqEnd), hasOlder: earliest.hasOlder, isLatestTurn: true, sessionCurrentModelId: model, existingCards: old, activeTurnId: agent.activeTurn?.turnId });
+      const projection = projectTimeline({ agentId: agent.id, epoch: tail.epoch, entries: [...entries.values()].sort((a, b) => a.seqStart - b.seqStart || a.seqEnd - b.seqEnd), hasOlder: earliest.hasOlder, isLatestTurn: true, sessionCurrentModelId: model, existingCards: old, activeTurnId: agent.status === "running" ? agent.activeTurn?.turnId : undefined, sessionLifecycleStatus: agent.status });
       results[i] = { ...projection, session: { agentId: agent.id, title: agent.title ?? "", providerId: agent.provider, currentModelId: model, lifecycleStatus: agent.status, isArchived: !!agent.archivedAt, hasPendingPermission: !!agent.pendingPermissions?.length, hasUnknownParent: !!parent && !branchEdges.some(e => e.kind === "branch" && e.toAgentId === agent.id), hostParentAgentId: parent, hasOlderHistory: earliest.hasOlder, olderCursor: earliest.hasOlder ? earliest.startCursor : null } };
       } catch (error) { check(deps.signal); if (!input.agentId || agent.id === input.agentId) throw error; }
     }
@@ -117,17 +119,20 @@ export async function getWorkspaceGraph(input: { workspaceId: string; agentId?: 
   await Promise.all(Array.from({ length: Math.min(3, agents.length) }, () => worker())); check(deps.signal);
   const loaded = results.filter(Boolean);
   const cards = loaded.flatMap(r => r.cards);
-  if (input.agentId) for (const { session, cards: projected } of loaded) {
-    if (session.agentId === input.agentId || projected.length || !branchEdges.some(e => e.kind === "branch" && e.toAgentId === session.agentId)) continue;
-    cards.push({ cardId: `${session.agentId}:root`, agentId: session.agentId, anchorKind: "seq_fallback", providerTurnId: null, epoch: "pending", seqStart: 0, seqEnd: 0, displayOrder: 0, userPreview: session.title || "新分支", assistantPreview: "", modelId: session.currentModelId, modelScope: session.currentModelId ? "session_current" : "unknown", toolCallCount: 0, toolCountPartial: false, toolStatus: "idle", turnStatus: session.lifecycleStatus === "error" ? "failed" : "streaming", sourceKind: "user", hasRichContent: false });
-  }
+  const cardIds = new Set(cards.map(c => c.cardId));
   const edges = [...loaded.flatMap(r => r.edges), ...branchEdges.filter(e => {
-    if (e.kind === "branch" && !input.includeArchived && archivedAgentIds.has(e.toAgentId)) return false;
-    return !treeAgentIds || (e.kind === "branch" && treeAgentIds.has(e.fromAgentId) && treeAgentIds.has(e.toAgentId));
+    if (e.kind !== "branch") return !input.agentId;
+    if (!input.includeArchived && archivedAgentIds.has(e.toAgentId)) return false;
+    return !input.agentId || e.fromAgentId === input.agentId;
   }).map(e => {
     if (e.kind !== "branch") return e;
+    let fromCardId = e.fromCardId;
+    if (!cardIds.has(fromCardId) && typeof e.sourceTurnOrder === "number" && e.sourceTurnOrder >= 1) {
+      const remapped = cards.find(c => c.agentId === e.fromAgentId && c.displayOrder === e.sourceTurnOrder! - 1);
+      if (remapped) fromCardId = remapped.cardId;
+    }
     const first = cards.filter(c => c.agentId === e.toAgentId).sort((a, b) => a.displayOrder - b.displayOrder || a.seqStart - b.seqStart)[0];
-    return first ? { ...e, toCardId: first.cardId } : e;
+    return { ...e, fromCardId, ...(first ? { toCardId: first.cardId } : {}) };
   })];
   for (const { session } of loaded) if (!input.agentId && session.hasUnknownParent && session.hostParentAgentId) edges.push({ edgeId: `parent:${session.hostParentAgentId}->${session.agentId}`, kind: "session_parent_unknown_turn", fromAgentId: session.hostParentAgentId, toAgentId: session.agentId, evidenceSource: "host_parent" });
   const combined = new Map(old); for (const card of cards) combined.set(card.cardId, card);

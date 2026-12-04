@@ -1,6 +1,5 @@
-import { usePaseo, useRpc, useSettings, useTabState } from "@getpaseo/plugin/client";
-import type { PluginAgentPanelProps } from "@getpaseo/plugin/client";
-import { z } from "zod";
+import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
+import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { computeCollapsedState, computeFitCamera, computeHorizontalTreeLayout, computeFocusLatestCamera, placeNewTreeCards } from "../../shared/layout";
@@ -9,6 +8,7 @@ import { recoverMetaRpc } from "../../shared/contracts";
 import type { WorkspaceEvent } from "../../shared/contracts";
 import { cardDimensionsForSize, DEFAULT_THREADMAP_SETTINGS, threadMapSettings } from "../../shared/settings";
 import { openThreadMapSettings } from "../state/settingsOpener";
+import { getActiveThreadMapAgent, setActiveThreadMapAgent, subscribeActiveThreadMapAgent } from "../state/activeAgentStore";
 import { useWorkspaceSubscription } from "../hooks/useWorkspaceSubscription";
 import { applyWorkspaceEvent } from "../state/liveSync";
 import { cameraForInlineCard, inlineModeForCard, inlinePosition, locateCamera } from "../state/canvasMath";
@@ -16,34 +16,103 @@ import type { InlineMode } from "../state/canvasMath";
 import { useCanvasPersistence } from "../hooks/useCanvasPersistence";
 import { useGraphData } from "../hooks/useGraphData";
 import { formatQuote } from "../state/branchFlow";
-import { CanvasToolbar } from "./CanvasToolbar";
+import { CanvasToolbar, type ToolbarSessionItem } from "./CanvasToolbar";
 import { CanvasView } from "./CanvasView";
 import { DetailDrawer } from "./DetailDrawer";
 import { MetaHealthBanner } from "./MetaHealthBanner";
 import { SelectionStore } from "../state/selectionStore";
 import { workspaceDraftStore } from "../state/draftStore";
 
-const tabSchema = z.object({ detailCollapsed: z.boolean() });
+type WorkspaceAgent = ToolbarSessionItem & { updatedAt: string };
 
-export function ThreadMapPanel(props: PluginAgentPanelProps) {
+export function ThreadMapPanel(props: PluginWorkspacePanelProps) {
   if (props.layout.platform !== "web") return <View style={{ flex: 1, padding: 20, backgroundColor: props.theme.colors.surface0 }}><Text style={{ color: props.theme.colors.foreground }}>脉络图当前仅支持桌面端查看，请在桌面端打开。</Text></View>;
-  return <WorkspaceView key={JSON.stringify([props.host.id, props.workspaceId, props.params.agentId])} {...props} />;
+  return <WorkspaceHost key={JSON.stringify([props.host.id, props.workspaceId])} {...props} />;
 }
-function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, tab }: PluginAgentPanelProps) {
+
+function WorkspaceHost(props: PluginWorkspacePanelProps) {
+  const paseo = usePaseo(), c = props.theme.colors;
+  const [selectedAgentId, setSelectedAgentId] = useState<string | undefined>(() => getActiveThreadMapAgent(props.workspaceId));
+  const [workspaceAgents, setWorkspaceAgents] = useState<WorkspaceAgent[]>([]);
+  const [loadingAgents, setLoadingAgents] = useState(true);
+
+  useEffect(() => {
+    setSelectedAgentId(getActiveThreadMapAgent(props.workspaceId));
+    return subscribeActiveThreadMapAgent(() => setSelectedAgentId(getActiveThreadMapAgent(props.workspaceId)));
+  }, [props.workspaceId]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const list: WorkspaceAgent[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await paseo.agents.list({ filter: { includeArchived: false, includeBackground: false }, page: { limit: 100, ...(cursor ? { cursor } : {}) } });
+          for (const { agent } of page.entries) {
+            if (agent.workspaceId === props.workspaceId && !agent.archivedAt) {
+              list.push({ id: agent.id, title: agent.title || "未命名会话", status: agent.status, updatedAt: agent.updatedAt ?? "" });
+            }
+          }
+          cursor = page.pageInfo.nextCursor ?? undefined;
+        } while (cursor && active);
+        list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        if (active) { setWorkspaceAgents(list); setLoadingAgents(false); }
+      } catch {
+        if (active) setLoadingAgents(false);
+      }
+    };
+    void load();
+    const unsub = paseo.agents.subscribe(update => {
+      if (!active) return;
+      if (update.kind === "remove") {
+        setWorkspaceAgents(old => old.filter(a => a.id !== update.agentId));
+        return;
+      }
+      const a = update.agent;
+      if (a.workspaceId !== props.workspaceId || a.archivedAt) {
+        setWorkspaceAgents(old => old.filter(x => x.id !== a.id));
+        return;
+      }
+      setWorkspaceAgents(old => {
+        const nextItem: WorkspaceAgent = { id: a.id, title: a.title || "未命名会话", status: a.status, updatedAt: a.updatedAt ?? "" };
+        return [nextItem, ...old.filter(x => x.id !== a.id)].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt));
+      });
+    });
+    return () => { active = false; unsub(); };
+  }, [paseo, props.workspaceId]);
+
+  const activeAgentId = selectedAgentId ?? workspaceAgents[0]?.id;
+  if (!activeAgentId) {
+    return <View style={{ flex: 1, padding: 20, backgroundColor: c.surface0 }}>
+      <Text style={{ color: c.foregroundMuted }}>{loadingAgents ? "正在加载会话列表…" : "当前工作区暂无活跃会话，请先发起一次对话。"}</Text>
+    </View>;
+  }
+  return <WorkspaceView
+    key={JSON.stringify([props.host.id, props.workspaceId, activeAgentId])}
+    {...props}
+    agentId={activeAgentId}
+    workspaceAgents={workspaceAgents}
+    onSelectAgent={id => setActiveThreadMapAgent(props.workspaceId, id)}
+  />;
+}
+
+type ViewProps = PluginWorkspacePanelProps & { agentId: string; workspaceAgents: readonly ToolbarSessionItem[]; onSelectAgent(agentId: string): void };
+
+function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAgent, theme, layout, navigation, tab }: ViewProps) {
   const [selected, setSelected] = useState<TurnCard | null>(null);
   const [inlineBranch, setInlineBranch] = useState<{ sourceCard: TurnCard; position: CardPosition; mode: InlineMode } | null>(null);
-  const selection = useRef(new SelectionStore(params.agentId)).current;
+  const selection = useRef(new SelectionStore(agentId)).current;
   const drafts = useMemo(() => workspaceDraftStore(host.id, workspaceId), [host.id, workspaceId]);
-  selection.setNativeActiveAgent(params.agentId);
-  if (!selection.getState().composerTargetAgentId) selection.setComposerTargetAgent(params.agentId);
-  const data = useGraphData(host.id, workspaceId, params.agentId, selected), graph = data.graph.data, c = theme.colors;
+  selection.setNativeActiveAgent(agentId);
+  if (!selection.getState().composerTargetAgentId) selection.setComposerTargetAgent(agentId);
+  const data = useGraphData(host.id, workspaceId, agentId, selected), graph = data.graph.data, c = theme.colors;
   const settingsState = useSettings(threadMapSettings);
   const prefs = settingsState.status === "ready" ? settingsState.values : DEFAULT_THREADMAP_SETTINGS;
   const cardSize = useMemo(() => cardDimensionsForSize(prefs.cardSize), [prefs.cardSize]);
   const lastCardSizePreset = useRef(prefs.cardSize);
-  const persistence = useCanvasPersistence(workspaceId, params.agentId, graph?.metaRevision, graph?.metaHealth);
+  const persistence = useCanvasPersistence(workspaceId, agentId, graph?.metaRevision, graph?.metaHealth);
   const recoverMeta = useRpc(recoverMetaRpc), paseo = usePaseo();
-  const [tabState, setTabState] = useTabState(tab, tabSchema, { detailCollapsed: false });
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [positions, setPositions] = useState<Record<string, CardPosition>>({});
   const positionsRef = useRef(positions); positionsRef.current = positions;
@@ -53,7 +122,7 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [events, setEvents] = useState<WorkspaceEvent[]>([]);
   const previousEpoch = useRef<TurnCard[]>([]);
-  const subscription = useWorkspaceSubscription(workspaceId, params.agentId, event => setEvents(old => [...old, event]));
+  const subscription = useWorkspaceSubscription(workspaceId, agentId, event => setEvents(old => [...old, event]));
   const [highlightedCardId, setHighlightedCardId] = useState<string | undefined>();
   const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, zoom: 1 });
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -65,23 +134,23 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
     if (!graph) return;
     if (!initialized.current) {
       initialized.current = true;
-      positionsRef.current = placeNewTreeCards(graph.layout.positions, graph.cards, graph.edges, params.agentId, cardSize);
+      positionsRef.current = placeNewTreeCards(graph.layout.positions, graph.cards, graph.edges, agentId, cardSize);
       setPositions(positionsRef.current);
       if (!graph.cards.length) cameraInitialized.current = true;
       setCollapsed(new Set(graph.layout.collapsedCardIds));
       if (graph.camera) { setCamera(graph.camera); cameraInitialized.current = true; }
-    } else setPositions(old => placeNewTreeCards(old, graph.cards, graph.edges, params.agentId, cardSize));
+    } else setPositions(old => placeNewTreeCards(old, graph.cards, graph.edges, agentId, cardSize));
   }, [graph]);
   useEffect(() => {
     if (lastCardSizePreset.current === prefs.cardSize) return;
     lastCardSizePreset.current = prefs.cardSize;
     if (!graph || !initialized.current) return;
-    const next = computeHorizontalTreeLayout(graph.cards, graph.edges, { rootAgentId: params.agentId, existingPositions: positionsRef.current, visibleCardIds: visibleIds, cardWidth: cardSize.width, cardHeight: cardSize.height });
+    const next = computeHorizontalTreeLayout(graph.cards, graph.edges, { rootAgentId: agentId, existingPositions: positionsRef.current, visibleCardIds: visibleIds, cardWidth: cardSize.width, cardHeight: cardSize.height });
     positionsRef.current = next; setPositions(next);
   }, [prefs.cardSize, cardSize]);
   useEffect(() => {
     if (!graph || !events.length || !initialized.current) return;
-    let state = { graph, agentId: params.agentId, positions: positionsRef.current, collapsed, updatedParents, selectedCardId: selected?.cardId ?? null, camera, notice: liveNotice, warning: syncWarning, priorEpochCards: previousEpoch.current };
+    let state = { graph, agentId, positions: positionsRef.current, collapsed, updatedParents, selectedCardId: selected?.cardId ?? null, camera, notice: liveNotice, warning: syncWarning, priorEpochCards: previousEpoch.current };
     for (const event of events) state = applyWorkspaceEvent(state, event);
     previousEpoch.current = state.priorEpochCards;
     positionsRef.current = state.positions; setPositions(state.positions);
@@ -91,14 +160,14 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
     setEvents(old => old.slice(events.length));
   }, [graph, events]);
   const collapse = useMemo(() => graph ? computeCollapsedState(graph.cards, graph.edges, collapsed) : { hiddenCardIds: new Set<string>(), hiddenCountByCardId: {} as Record<string, number> }, [graph, collapsed]);
-  const visibleCards = useMemo(() => graph?.cards.filter(card => !collapse.hiddenCardIds.has(card.cardId)) ?? [], [graph, params.agentId, collapse]);
+  const visibleCards = useMemo(() => graph?.cards.filter(card => !collapse.hiddenCardIds.has(card.cardId)) ?? [], [graph, agentId, collapse]);
   const visibleIds = useMemo(() => new Set(visibleCards.map(card => card.cardId)), [visibleCards]);
   useEffect(() => {
     if (!graph || cameraInitialized.current || !viewportSize.width || !viewportSize.height || !visibleCards.length) return;
     const cardPositions = Object.fromEntries(visibleCards.filter(card => positions[card.cardId]).map(card => [card.cardId, positions[card.cardId]]));
     if (Object.keys(cardPositions).length !== visibleCards.length) return;
     cameraInitialized.current = true;
-    setCamera(computeFocusLatestCamera(visibleCards, cardPositions, viewportSize, { rootAgentId: params.agentId, cardWidth: cardSize.width, cardHeight: cardSize.height }));
+    setCamera(computeFocusLatestCamera(visibleCards, cardPositions, viewportSize, { rootAgentId: agentId, cardWidth: cardSize.width, cardHeight: cardSize.height }));
   }, [graph, positions, viewportSize, visibleCards]);
   function openInlineBranch(card: TurnCard, explicitBranch = false, quote?: string) {
     if (card.turnStatus !== "completed" || !graph) return;
@@ -116,7 +185,7 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
   }
   function locate() {
     const targetId = selected?.cardId ?? highlightedCardId;
-    const next = locateCamera(targetId ? graph?.cards ?? [] : visibleCards, positionsRef.current, viewportSize, params.agentId, targetId, cardSize);
+    const next = locateCamera(targetId ? graph?.cards ?? [] : visibleCards, positionsRef.current, viewportSize, agentId, targetId, cardSize);
     if (!next) { setLocateNotice("当前没有可定位的卡片，请先展开折叠卡片。"); return; }
     setLocateNotice("");
     if (targetId) setHighlightedCardId(targetId);
@@ -124,33 +193,34 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
   }
   function arrange() {
     if (!graph) return;
-    const snapshot = { ...positions }, next = computeHorizontalTreeLayout(graph.cards, graph.edges, { rootAgentId: params.agentId, existingPositions: positions, visibleCardIds: visibleIds, cardWidth: cardSize.width, cardHeight: cardSize.height });
+    const snapshot = { ...positions }, next = computeHorizontalTreeLayout(graph.cards, graph.edges, { rootAgentId: agentId, existingPositions: positions, visibleCardIds: visibleIds, cardWidth: cardSize.width, cardHeight: cardSize.height });
     setPositions(next); positionsRef.current = next;
-    const fitted = computeFocusLatestCamera(visibleCards, next, viewportSize, { rootAgentId: params.agentId, cardWidth: cardSize.width, cardHeight: cardSize.height });
+    const fitted = computeFocusLatestCamera(visibleCards, next, viewportSize, { rootAgentId: agentId, cardWidth: cardSize.width, cardHeight: cardSize.height });
     setCamera(fitted);
     persistence.queuePatch({ positions: Object.fromEntries([...visibleIds].filter(id => next[id]).map(id => [id, next[id]])), layoutBackup: snapshot, camera: fitted });
   }
   function updateCamera(next: CameraState) { setCamera(next); persistence.queuePatch({ camera: next }); }
   function resetZoom() { updateCamera({ ...camera, zoom: 1 }); }
   function stepZoom(delta: number) { const zoom = Math.max(0.2, Math.min(2, Math.round((camera.zoom + delta) * 100) / 100)); const ratio = zoom / camera.zoom; updateCamera({ x: viewportSize.width / 2 - (viewportSize.width / 2 - camera.x) * ratio, y: viewportSize.height / 2 - (viewportSize.height / 2 - camera.y) * ratio, zoom }); }
-  async function archiveBranch(agentId: string) { if (agentId === params.agentId) throw new Error("不能归档当前主会话"); await paseo.agents.ref(agentId).archive(); await refreshSync(); }
+  async function archiveBranch(targetId: string) { if (targetId === agentId) throw new Error("不能归档当前主会话"); await paseo.agents.ref(targetId).archive(); await refreshSync(); }
   function fitView() { updateCamera(computeFitCamera(Object.fromEntries(visibleCards.filter(card => positions[card.cardId]).map(card => [card.cardId, positions[card.cardId]])), viewportSize, { maxZoom: 1, minZoom: 0.25, padding: 48, cardWidth: cardSize.width, cardHeight: cardSize.height })); }
   function toggleCollapse(id: string) { const next = new Set(collapsed); if (next.has(id)) { next.delete(id); setUpdatedParents(old => { const value = new Set(old); value.delete(id); return value; }); } else next.add(id); setCollapsed(next); persistence.queuePatch({ collapsedCardIds: [...next] }); }
   async function refreshSync() { const result = await data.graph.refetch(); if (result.data) persistence.syncRevision(result.data.metaRevision); }
   async function recover(action: "restore_backup" | "reset_meta") {
     try {
-      setRecoveryError(null); await recoverMeta({ workspaceId, agentId: params.agentId, action });
+      setRecoveryError(null); await recoverMeta({ workspaceId, agentId, action });
       const result = await data.graph.refetch();
       if (!result.data || result.data.metaHealth !== "ok") throw new Error("恢复后未能读取健康元数据");
       persistence.syncRevision(result.data.metaRevision);
       if (!persistence.hasPending) {
-        setPositions(placeNewTreeCards(result.data.layout.positions, result.data.cards, result.data.edges, params.agentId));
+        setPositions(placeNewTreeCards(result.data.layout.positions, result.data.cards, result.data.edges, agentId, cardSize));
         setCollapsed(new Set(result.data.layout.collapsedCardIds));
         if (result.data.camera) setCamera(result.data.camera);
       }
     } catch (error) { setRecoveryError(error instanceof Error ? error.message : "元数据恢复失败"); }
   }
-  const olderSession = graph?.sessions.find(s => s.agentId === params.agentId);
+  const olderSession = graph?.sessions.find(s => s.agentId === agentId);
+  const activeTitle = olderSession?.title || workspaceAgents.find(a => a.id === agentId)?.title || "当前会话";
   const currentCard = selected ? graph?.cards.find(card => card.cardId === selected.cardId) ?? selected : null;
   const button = (label: string, action: () => void) => <Pressable accessibilityRole="button" onPress={action} style={{ padding: 8 }}><Text style={{ color: c.accent }}>{label}</Text></Pressable>;
   return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
@@ -159,17 +229,21 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
     {graph && <>
       <MetaHealthBanner theme={theme} health={graph.metaHealth} saveError={recoveryError ?? persistence.saveError} hasPending={persistence.hasPending} onRecover={action => { void recover(action); }} onRefresh={() => { void refreshSync(); }} onRetry={persistence.retrySave} />
       {graph.cards.length === 0 && <Text style={{ color: c.foregroundMuted, padding: 12 }}>当前会话暂无可显示轮次。</Text>}
-      <CanvasToolbar theme={theme} zoom={camera.zoom} onBack={() => navigation?.openAgent({ agentId: params.agentId })} refreshing={data.graph.isFetching}
+      <CanvasToolbar theme={theme} zoom={camera.zoom} onBack={() => navigation?.openAgent({ agentId })} refreshing={data.graph.isFetching}
         onReset={resetZoom} onZoom={stepZoom}
         onLocate={locate} onArrange={arrange} onRefresh={() => { void refreshSync(); }}
         onSettings={openThreadMapSettings}
-        summaryText={`当前会话 · ${graph.cards.length} 张卡片`}
-        statusBadge={olderSession?.hasPendingPermission ? { label: "等待审批 · 去处理", warn: true, onPress: () => navigation?.openAgent({ agentId: params.agentId }) } : olderSession?.isArchived ? { label: "已归档" } : undefined} />
+        activeSessionTitle={activeTitle}
+        cardCount={graph.cards.length}
+        sessions={workspaceAgents}
+        activeAgentId={agentId}
+        onSelectSession={onSelectAgent}
+        statusBadge={olderSession?.hasPendingPermission ? { label: "等待审批 · 去处理", warn: true, onPress: () => navigation?.openAgent({ agentId }) } : olderSession?.isArchived ? { label: "已归档" } : undefined} />
       {!!locateNotice && <Text style={{ color: c.statusWarning, padding: 6 }}>{locateNotice}</Text>}
       {!!liveNotice && <Text style={{ color: c.statusWarning, padding: 6 }}>{liveNotice}</Text>}
       {(syncWarning || subscription.status === "error" || subscription.status === "closed") && <Text style={{ color: c.statusWarning, padding: 6 }}>{syncWarning || "实时同步已断开，请刷新后重试。"}</Text>}
       <View style={{ flex: 1, flexDirection: layout.compact ? "column" : "row" }}>
-        {(!layout.compact || !selected) && <CanvasView inlineBranch={inlineBranch} workspaceId={workspaceId} drafts={drafts} navigation={navigation} onCloseInline={id => setInlineBranch(old => old?.sourceCard.cardId === id ? null : old)} onInlineChanged={() => { void refreshSync(); }} onInlineDrag={(dx, dy) => setInlineBranch(old => old ? { ...old, position: { x: old.position.x + dx, y: old.position.y + dy } } : old)} theme={theme} settings={prefs} cardSize={cardSize} wheelZoomMode={prefs.wheelZoomMode} rootAgentId={params.agentId} sessions={graph.sessions} onArchive={archiveBranch} cards={visibleCards} edges={graph.edges} positions={positions} camera={camera} viewportSize={viewportSize} collapsed={collapsed} hiddenCounts={collapse.hiddenCountByCardId} updatedParents={updatedParents} hasPendingPermission={!!olderSession?.hasPendingPermission} onOpenNative={() => navigation?.openAgent({ agentId: params.agentId })} selectedId={selected?.cardId} highlightedCardId={highlightedCardId} onHighlight={setHighlightedCardId} onOpenBranch={agentId => navigation?.openAgent({ agentId })} onCreateBranch={card => openInlineBranch(card)} olderSession={olderSession} olderLoading={olderSession ? data.loadingOlder[olderSession.agentId] : false} olderError={olderSession ? data.olderErrors[olderSession.agentId] : undefined} onLoadOlder={() => { if (olderSession) void data.loadOlder(olderSession); }} onSelect={card => { selection.selectCard(card.cardId); selection.setComposerTargetAgent(card.agentId); setSelected(card); setHighlightedCardId(card.cardId); setTabState({ detailCollapsed: false }); }} onToggle={toggleCollapse} onCamera={updateCamera} onResize={size => setViewportSize(old => old.width === size.width && old.height === size.height ? old : size)} onDrag={(id, dx, dy) => { const old = positionsRef.current, p = old[id]; if (p) { const next = { ...old, [id]: { x: p.x + dx, y: p.y + dy } }; positionsRef.current = next; setPositions(next); } }} onDragEnd={id => { const p = positionsRef.current[id]; if (p) persistence.queuePatch({ positions: { [id]: p } }); }} onReset={resetZoom} onFit={fitView} onLocate={locate} />}
+        {(!layout.compact || !selected) && <CanvasView inlineBranch={inlineBranch} workspaceId={workspaceId} drafts={drafts} navigation={navigation} onCloseInline={id => setInlineBranch(old => old?.sourceCard.cardId === id ? null : old)} onInlineChanged={() => { void refreshSync(); }} onInlineDrag={(dx, dy) => setInlineBranch(old => old ? { ...old, position: { x: old.position.x + dx, y: old.position.y + dy } } : old)} theme={theme} settings={prefs} cardSize={cardSize} wheelZoomMode={prefs.wheelZoomMode} rootAgentId={agentId} sessions={graph.sessions} onArchive={archiveBranch} cards={visibleCards} edges={graph.edges} positions={positions} camera={camera} viewportSize={viewportSize} collapsed={collapsed} hiddenCounts={collapse.hiddenCountByCardId} updatedParents={updatedParents} hasPendingPermission={!!olderSession?.hasPendingPermission} onOpenNative={() => navigation?.openAgent({ agentId })} selectedId={selected?.cardId} highlightedCardId={highlightedCardId} onHighlight={setHighlightedCardId} onOpenBranch={targetId => navigation?.openAgent({ agentId: targetId })} onCreateBranch={card => openInlineBranch(card)} olderSession={olderSession} olderLoading={olderSession ? data.loadingOlder[olderSession.agentId] : false} olderError={olderSession ? data.olderErrors[olderSession.agentId] : undefined} onLoadOlder={() => { if (olderSession) void data.loadOlder(olderSession); }} onSelect={card => { selection.selectCard(card.cardId); selection.setComposerTargetAgent(card.agentId); setSelected(card); setHighlightedCardId(card.cardId); }} onToggle={toggleCollapse} onCamera={updateCamera} onResize={size => setViewportSize(old => old.width === size.width && old.height === size.height ? old : size)} onDrag={(id, dx, dy) => { const old = positionsRef.current, p = old[id]; if (p) { const next = { ...old, [id]: { x: p.x + dx, y: p.y + dy } }; positionsRef.current = next; setPositions(next); } }} onDragEnd={id => { const p = positionsRef.current[id]; if (p) persistence.queuePatch({ positions: { [id]: p } }); }} onReset={resetZoom} onFit={fitView} onLocate={locate} />}
         {selected && <View style={{ flex: 1, minWidth: 320, maxWidth: layout.compact ? undefined : 560 }}><DetailDrawer key={currentCard!.cardId} hasPendingPermission={!!olderSession?.hasPendingPermission} workspaceId={workspaceId} targetAgentId={selection.getState().composerTargetAgentId!} latestDisplayOrder={Math.max(...graph.cards.filter(card => card.agentId === currentCard!.agentId).map(card => card.displayOrder), currentCard!.displayOrder)} drafts={drafts} onAccepted={() => { void refreshSync(); }} onCreateBranch={() => openInlineBranch(currentCard!, true)} onQuoteBranch={text => openInlineBranch(currentCard!, true, text)} card={currentCard!} theme={theme} navigation={navigation} loading={data.detail.isPending} error={data.detail.error} detail={data.detail.data} retry={() => { void data.detail.refetch(); }} close={() => { selection.selectCard(null); setSelected(null); }} /></View>}
       </View>
     </>}

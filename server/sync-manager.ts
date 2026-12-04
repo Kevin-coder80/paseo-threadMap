@@ -2,7 +2,6 @@ import type { PluginHandlerContext, PluginServerContext, PluginSubscriptionConte
 import type { WorkspaceEvent } from '../shared/contracts.js';
 import type { GraphEdge, SessionGroup, TimelineCursor, TurnCard, TurnStatus } from '../shared/models.js';
 import { detailCache } from './detail-loader.js';
-import { collectBranchTreeAgentIds } from '../shared/layout.js';
 import { fetchPage } from './index-loader.js';
 import { projectTimeline } from './projector.js';
 import { fileL1MetaStore } from './storage.js';
@@ -17,13 +16,13 @@ type Subscriber = { agentId?: string; push: (event: WorkspaceEvent) => Promise<v
 type State = { agent: Agent; subscription: TimelineSubscription; epoch?: string; cursor?: TimelineCursor; cards: TurnCard[]; entries: Entry[]; session?: SessionGroup; forceReset: boolean; dirty: boolean; statuses: Map<string, TurnStatus>; anonymousStatus?: TurnStatus; edges: GraphEdge[] };
 type Options = { graceMs?: number; throttleMs?: number; clearCache?: (workspaceId: string) => void; invalidateCache?: (workspaceId: string) => void; loadEdges?: (hostId: string, workspaceId: string) => Promise<GraphEdge[]> };
 
-function matches(event: WorkspaceEvent, agentId?: string, tree = new Set<string>()): boolean {
+function matches(event: WorkspaceEvent, agentId?: string): boolean {
   if (!agentId || event.type === 'sync_warning') return true;
   switch (event.type) {
-    case 'turn_upsert': return tree.has(event.card.agentId);
-    case 'turn_retire': case 'agent_epoch_reset': return tree.has(event.agentId);
-    case 'session_status': return tree.has(event.session.agentId);
-    case 'edge_upsert': return tree.has(event.edge.fromAgentId) && tree.has(event.edge.toAgentId);
+    case 'turn_upsert': return event.card.agentId === agentId;
+    case 'turn_retire': case 'agent_epoch_reset': return event.agentId === agentId;
+    case 'session_status': return event.session.agentId === agentId;
+    case 'edge_upsert': return event.edge.fromAgentId === agentId;
     default: return false;
   }
 }
@@ -73,7 +72,7 @@ export class WorkspaceWatcher {
     if (!this.startPromise) this.startPromise = this.start().catch(() => this.warn());
     else { this.directoryDirty = true; this.schedule(); }
   }
-  private sendTo(sub: Subscriber, event: WorkspaceEvent) { if (!sub.signal.aborted && matches(event, sub.agentId, sub.agentId ? collectBranchTreeAgentIds(sub.agentId, this.edges.values()) : undefined)) sub.pending = sub.pending.then(async () => { if (!sub.signal.aborted) await sub.push(event); }).catch(() => {}); }
+  private sendTo(sub: Subscriber, event: WorkspaceEvent) { if (!sub.signal.aborted && matches(event, sub.agentId)) sub.pending = sub.pending.then(async () => { if (!sub.signal.aborted) await sub.push(event); }).catch(() => {}); }
   private emit(event: WorkspaceEvent) { if (!this.stopped) for (const s of this.subscribers) this.sendTo(s, event); }
   private warn() { this.emit({ type: 'sync_warning', message: '实时同步暂不可用，请稍后刷新。' }); }
   private async start() {
@@ -122,7 +121,7 @@ export class WorkspaceWatcher {
     for (const edge of edges) this.edges.set(edge.edgeId, edge);
     for (const edge of changed) this.emit({ type: 'edge_upsert', edge });
     const all = [...this.subscribers].some(s => !s.agentId);
-    const selected = new Set([...this.subscribers].flatMap(s => s.agentId ? [...collectBranchTreeAgentIds(s.agentId, this.edges.values())] : []));
+    const selected = new Set([...this.subscribers].map(s => s.agentId).filter((id): id is string => !!id));
     const wanted = agents.filter(a => all || selected.has(a.id));
     const ids = new Set(wanted.map(a => a.id));
     for (const [id, state] of this.states) if (!ids.has(id)) { this.states.delete(id); const release = this.releaseTimeline(state.subscription); this.releases.add(release); void release.finally(() => this.releases.delete(release)); }
@@ -202,19 +201,18 @@ export class WorkspaceWatcher {
         const statusMap = new Map<string, TurnStatus>();
         for (const card of old) { const status = card.providerTurnId ? state.statuses.get(card.providerTurnId) : undefined; if (status) statusMap.set(card.cardId, status); }
         const model = state.agent.runtimeInfo?.model ?? state.agent.model ?? null;
-        const projection = projectTimeline({ agentId: id, epoch: page.epoch, entries, isLatestTurn: true, sessionCurrentModelId: model, activeTurnId: state.agent.activeTurn?.turnId, existingCards: new Map(old.map(c => [c.cardId,c])), turnStatuses: statusMap });
+        const projection = projectTimeline({ agentId: id, epoch: page.epoch, entries, isLatestTurn: true, sessionCurrentModelId: model, activeTurnId: state.agent.status === 'running' ? state.agent.activeTurn?.turnId : undefined, sessionLifecycleStatus: state.agent.status, existingCards: new Map(old.map(c => [c.cardId,c])), turnStatuses: statusMap });
         // Live lifecycle evidence applies even when the card did not exist before this fetch.
         for (const card of projection.cards) {
           const evidence = card.providerTurnId ? state.statuses.get(card.providerTurnId) : undefined;
           const last = card === projection.cards.at(-1);
-          const value = card.providerTurnId && state.agent.activeTurn?.turnId === card.providerTurnId ? 'streaming' : evidence ?? (last ? state.anonymousStatus : undefined);
+          const value = state.agent.status === 'running' && card.providerTurnId && state.agent.activeTurn?.turnId === card.providerTurnId ? 'streaming' : evidence ?? (last ? state.anonymousStatus : undefined);
           if (value) card.turnStatus = value;
           else {
             const previous = !reset ? old.find(c => c.cardId === card.cardId) : undefined;
-            // An idle agent is not a turn-completion event. Preserve known state,
-            // otherwise leave the latest turn streaming until explicit evidence arrives.
+            // Preserve live turn state for known turns; for newly subscribed idle/closed history, keep projected completed status.
             if (previous) card.turnStatus = previous.turnStatus;
-            else if (last) card.turnStatus = 'streaming';
+            else if (last && state.agent.status === 'running') card.turnStatus = 'streaming';
           }
         }
         const oldIds = new Set(projection.cards.map(c => c.cardId));

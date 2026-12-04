@@ -6,6 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 }});
 const { registerComposerPills } = await import('../client/composerPills.ts');
+const { getActiveThreadMapAgent, clearActiveThreadMapAgents } = await import('../client/state/activeAgentStore.ts');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture() {
@@ -19,9 +20,12 @@ function fixture() {
   return {client,pills,opens,emit:u=>listener?.(u),snapshot:()=>observer?.snapshot(first),counts:()=>({released,detached}),a,b};
 }
 test('pills cover paginated agents, navigate to the right agent and follow updates',async()=>{
+ clearActiveThreadMapAgents();
  const f=fixture(), cleanup=registerComposerPills(f.client); await tick(); await tick();
  assert.deepEqual([...f.pills.keys()].sort(),['a','b']);
- f.pills.get('a').button.behavior.onPress(); assert.deepEqual(f.opens,[['threadmap',{workspaceId:'w',agentId:'a'}]]);
+ f.pills.get('a').button.behavior.onPress();
+ assert.deepEqual(f.opens,[['threadmap',{workspaceId:'w'}]]);
+ assert.equal(getActiveThreadMapAgent('w'),'a');
  f.emit({kind:'upsert',agent:{...f.a,archivedAt:'now'}}); assert.equal(f.pills.has('a'),false);
  f.emit({kind:'upsert',agent:{id:'c',workspaceId:'w3'}}); assert.ok(f.pills.has('c'));
  f.emit({kind:'remove',agentId:'b'}); assert.equal(f.pills.has('b'),false);

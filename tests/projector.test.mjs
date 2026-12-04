@@ -89,3 +89,31 @@ test('branch handoff wrapper is stripped from card userPreview so only the real 
   assert.equal(cards[0].userPreview,'你好');
   assert.equal(cards[0].assistantPreview,'刘哥，我在。');
 });
+
+test('non-contiguous entries with same turnId merge into one unique card without duplicate cardIds', () => {
+  const entries = [
+    e(1,'user_message',{text:'问题1'},'t1'),
+    e(2,'assistant_message',{text:'回答1'},'t1'),
+    e(3,'user_message',{text:'大任务'},'t2'),
+    e(4,'tool_call',{callId:'c1',status:'completed'},'t2'),
+    e(5,'compaction',{}),
+    e(6,'assistant_message',{text:'大任务完成'},'t2'),
+    e(7,'user_message',{text:'问题3'},'t3'),
+    e(8,'assistant_message',{text:'回答3'},'t3'),
+  ];
+  const { cards, edges } = run(entries);
+  assert.deepEqual(cards.map(c => c.cardId), ['agent:2:tid:t1','agent:2:tid:t2','agent:2:tid:t3']);
+  assert.equal(cards[1].userPreview, '大任务');
+  assert.equal(cards[1].assistantPreview, '大任务完成');
+  assert.equal(edges.length, 2);
+});
+
+test('idle session never keeps stale streaming status from lingering running tools or activeTurnId', () => {
+  const entries = [e(1,'user_message',{text:'问'},'t1'), e(2,'tool_call',{callId:'c1',status:'running'},'t1'), e(3,'assistant_message',{text:'已完成'},'t1')];
+  const idle = run(entries, { activeTurnId: 't1', sessionLifecycleStatus: 'idle' }).cards[0];
+  assert.equal(idle.toolStatus, 'idle');
+  assert.equal(idle.turnStatus, 'completed');
+  const running = run(entries, { activeTurnId: 't1', sessionLifecycleStatus: 'running' }).cards[0];
+  assert.equal(running.toolStatus, 'running');
+  assert.equal(running.turnStatus, 'streaming');
+});

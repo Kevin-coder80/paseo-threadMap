@@ -1,7 +1,7 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const DEFAULT_QUICK_WORDS = ["展开说明", "举例", "通俗易懂", "对比解释"] as const;
+export const DEFAULT_QUICK_WORDS: readonly string[] = ["展开说明", "举例", "通俗易懂", "对比解释"];
 
 export const CardFontSizeSchema = z.enum(["sm", "md", "lg", "xl"]);
 export const CardSizePresetSchema = z.enum(["compact", "standard", "large"]);

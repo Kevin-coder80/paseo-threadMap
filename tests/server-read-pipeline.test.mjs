@@ -53,29 +53,29 @@ test('graph priority, archive filter, three sessions, paging and unknown parent'
     await assert.rejects(loadOlderTurns({workspaceId:'w',agentId:'missing',cursor:{epoch:'epoch-1',seq:3},limit:10},m.ctx,{baseDir:root}),{code:'HISTORY_UNAVAILABLE'});
   } finally {await rm(root,{recursive:true,force:true});}
 });
-test('agent graph fetches only its recursive branch tree and preserves cycle edges', async () => {
+test('agent graph fetches only the current session and keeps outgoing active branch links', async () => {
  const root=await mkdtemp(join(tmpdir(),'tm-')); try {
   const m=mock(); let lists=0; m.ctx.paseo.agents.list=async()=>{ lists++; throw Error('must not list agents'); };
-  const outgoing={edgeId:'out',kind:'branch',fromCardId:'source',toCardId:'child',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
+  const outgoing={edgeId:'out',kind:'branch',fromCardId:'a:old-epoch:tid:t2',toCardId:'child',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage',sourceTurnOrder:2};
   const incoming={...outgoing,edgeId:'in',fromAgentId:'b',toAgentId:'a'};
   const l1={read:async()=>({layout:{positions:{},collapsedCardIds:[]},camera:null,branchEdges:[outgoing,incoming],metaRevision:0,metaHealth:'ok'})};
   const g=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root,l1});
-  assert.equal(lists,0); assert.deepEqual(m.calls.map(c=>c[0]).sort(),['a','a','b','b']); assert.deepEqual(g.sessions.map(s=>s.agentId),['a','b']); assert.deepEqual([...new Set(g.cards.map(c=>c.agentId))].sort(),['a','b']); assert.deepEqual(g.edges.filter(e=>e.kind==='branch'),[{...outgoing,toCardId:'b:epoch-1:tid:t1'},{...incoming,toCardId:'a:epoch-1:tid:t1'}]); assert.ok(g.edges.every(e=>e.kind==='branch'||e.kind==='sequential'));
-  const other=await getWorkspaceGraph({workspaceId:'other',agentId:'a'},m.ctx,{baseDir:root,l1}); assert.equal(other.cards.length,0); assert.equal(m.calls.length,4);
+  assert.equal(lists,0); assert.deepEqual(m.calls.map(c=>c[0]),['a','a']); assert.deepEqual(g.sessions.map(s=>s.agentId),['a']); assert.deepEqual([...new Set(g.cards.map(c=>c.agentId))],['a']);
+  // Remaps stale pre-restart fromCardId using sourceTurnOrder so the parent card keeps its branch badge.
+  assert.deepEqual(g.edges.filter(e=>e.kind==='branch'),[{...outgoing,fromCardId:'a:epoch-1:tid:t2'}]);
+  assert.ok(g.edges.every(e=>e.kind==='branch'||e.kind==='sequential'));
+  const other=await getWorkspaceGraph({workspaceId:'other',agentId:'a'},m.ctx,{baseDir:root,l1}); assert.equal(other.cards.length,0); assert.equal(m.calls.length,2);
  } finally {await rm(root,{recursive:true,force:true});}
 });
-test('empty child timeline gets a streaming root aligned with its branch edge',async()=>{
+test('single agent canvas does not inject child branch cards while keeping jump link',async()=>{
  const root=await mkdtemp(join(tmpdir(),'tm-')); try {
   const m=mock(); m.pages.b=[]; m.agents.find(a=>a.id==='b').title='新问题';
-  const edge={edgeId:'e',kind:'branch',fromCardId:'source',toCardId:'b:root',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
+  const edge={edgeId:'e',kind:'branch',fromCardId:'a:epoch-1:tid:t1',toCardId:'b:root',fromAgentId:'a',toAgentId:'b',branchMode:'context_branch',evidenceSource:'lineage'};
   const l1={read:async()=>({layout:{positions:{},collapsedCardIds:[]},camera:null,branchEdges:[edge],metaRevision:0,metaHealth:'ok'})};
   const graph=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root,l1});
-  const child=graph.cards.find(c=>c.agentId==='b');
-  assert.deepEqual(child,{cardId:'b:root',agentId:'b',anchorKind:'seq_fallback',providerTurnId:null,epoch:'pending',seqStart:0,seqEnd:0,displayOrder:0,userPreview:'新问题',assistantPreview:'',modelId:'m',modelScope:'session_current',toolCallCount:0,toolCountPartial:false,toolStatus:'idle',turnStatus:'streaming',sourceKind:'user',hasRichContent:false});
-  assert.equal(graph.edges.find(e=>e.edgeId==='e').toCardId,child.cardId);
+  assert.equal(graph.cards.some(c=>c.agentId==='b'),false);
+  assert.equal(graph.edges.find(e=>e.edgeId==='e').toAgentId,'b');
   const { WorkspaceGraphSchema } = await import('../shared/models.ts'); assert.equal(WorkspaceGraphSchema.safeParse(graph).success,true);
-  m.agents.find(a=>a.id==='b').status='error';
-  const failed=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root,l1}); assert.equal(failed.cards.find(c=>c.agentId==='b').turnStatus,'failed');
  } finally {await rm(root,{recursive:true,force:true});}
 });
 test('single agent reads scoped layout but retains workspace branch lineage',async()=>{
@@ -85,7 +85,7 @@ test('single agent reads scoped layout but retains workspace branch lineage',asy
   await store.savePatch('host','w',0,{positions:{legacy:{x:9,y:9}},camera:{x:9,y:9,zoom:1}}); await store.addBranchEdge('host','w',edge);
   await store.savePatch('host','w',0,{positions:{own:{x:1,y:2}},camera:{x:3,y:4,zoom:0.5}},'a');
   const graph=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root});
-  assert.deepEqual(graph.layout.positions,{own:{x:1,y:2}}); assert.deepEqual(graph.camera,{x:3,y:4,zoom:0.5}); assert.equal(graph.metaRevision,1); assert.deepEqual(graph.edges.filter(e=>e.kind==='branch'),[{...edge,toCardId:'b:epoch-1:tid:t1'}]);
+  assert.deepEqual(graph.layout.positions,{own:{x:1,y:2}}); assert.deepEqual(graph.camera,{x:3,y:4,zoom:0.5}); assert.equal(graph.metaRevision,1); assert.deepEqual(graph.edges.filter(e=>e.kind==='branch'),[edge]);
  } finally {await rm(root,{recursive:true,force:true});}
 });
 test('single agent reads and deduplicates all pages before projecting consecutive turns',async()=>{
