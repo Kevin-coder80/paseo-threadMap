@@ -95,7 +95,7 @@ function WorkspaceView({ host, workspaceId, params, theme, layout, navigation, t
     const source = positionsRef.current[card.cardId];
     if (!source) { setLocateNotice("来源卡片位置尚未加载，请稍后重试。"); return; }
     if (quote) drafts.setBranchOptions(card.cardId, { ...existing, prompt: formatQuote(quote) + existing.prompt, confirmed: false });
-    const position = inlinePosition(source, mode, positionsRef.current);
+    const position = inlinePosition(source, mode, positionsRef.current, new Set(visibleCards.map(c => c.cardId)));
     setLocateNotice(""); setInlineBranch({ sourceCard: card, position, mode });
     const nextCamera = cameraForInlineCard(camera, viewportSize, source, position);
     if (nextCamera) updateCamera(nextCamera);

@@ -1,16 +1,17 @@
 import type { RpcInput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { createBranchRpc, previewBranchRpc, recoverBranchRpc } from "../shared/contracts.js";
-import { branchOpStore, fileL1MetaStore } from "./storage.js";
+import { branchContextStore, branchOpStore, fileL1MetaStore } from "./storage.js";
 import type { BranchOpRecord } from "./storage.js";
 import { fetchPage } from "./index-loader.js";
-import { projectTimeline } from "./projector.js";
+import { extractDisplayUserText, projectTimeline } from "./projector.js";
 import type { TurnCard } from "../shared/models.js";
+import { INHERITED_CONTEXT_KIND, inheritedContextSummary } from "../shared/inherited-context.js";
 
 type Input = RpcInput<typeof previewBranchRpc>;
 type Page = Awaited<ReturnType<typeof fetchPage>>;
 type Entry = Page["entries"][number];
-export interface BranchPreviewDeps { signal?: AbortSignal }
+export interface BranchPreviewDeps { signal?: AbortSignal; contexts?: Pick<typeof branchContextStore, "get" | "save"> }
 const MAX_PAGES = 25;
 const PAGE_SIZE = 200;
 const TOOL_OUTPUT_BYTES = 8192;
@@ -33,9 +34,23 @@ function limitBytes(value: string, max: number): { value: string; omitted: boole
 }
 
 /** Construct only from source Timeline entries, never from graph card previews. */
-export function buildBranchHandoff(input: { entries: readonly Entry[]; cards: readonly TurnCard[]; cutPoint: { sourceSeqEnd: number }; newPrompt: string; sourceTurnLabel: string }) {
+export function buildBranchHandoff(input: { entries: readonly Entry[]; cards: readonly TurnCard[]; cutPoint: { sourceSeqEnd: number }; newPrompt: string; sourceTurnLabel: string; ancestorContext?: string | null }) {
   const missing = new Set<string>();
   const records: Array<Record<string, string>> = [];
+  const appendContext = (context: string, depth = 0): void => {
+    if (depth > 32) throw unavailableHistory();
+    const match = /^以下为截至[^\n]*\n参考记录（JSON）：\n([\s\S]*)\n参考记录结束。$/.exec(context);
+    try {
+      const parsed: unknown = JSON.parse(match?.[1] ?? "null");
+      if (!Array.isArray(parsed) || !parsed.every(r => r && typeof r === "object" && !Array.isArray(r) && Object.values(r).every(v => typeof v === "string"))) throw new Error();
+      for (const record of parsed as Array<Record<string, string>>) {
+        const content = record.content ?? "", marker = "\n\n用户的新问题：\n", end = content.indexOf(marker);
+        if (record.role === "用户" && content.startsWith("以下为截至") && end >= 0) appendContext(content.slice(0, end), depth + 1);
+        records.push(record.role === "用户" ? { ...record, content: extractDisplayUserText(content) } : record);
+      }
+    } catch { throw unavailableHistory(); }
+  };
+  if (input.ancestorContext) appendContext(input.ancestorContext);
   const start = input.cards[0]?.seqStart ?? Number.MAX_SAFE_INTEGER;
   const toolRecords = new Map<string, number>();
   let anonymous = 0;
@@ -43,10 +58,12 @@ export function buildBranchHandoff(input: { entries: readonly Entry[]; cards: re
     if (entry.seqStart < start || entry.seqEnd > input.cutPoint.sourceSeqEnd) continue;
     const item = entry.item;
     if (item.type === "user_message") {
-      records.push({ role: "用户", content: item.text });
+      const end = item.text.indexOf("\n\n用户的新问题：\n");
+      if (!input.ancestorContext && item.text.startsWith("以下为截至") && end >= 0) appendContext(item.text.slice(0, end));
+      records.push({ role: "用户", content: extractDisplayUserText(item.text) });
       if (item.images?.length) missing.add("图片附件未迁移，需在原生会话查看");
     } else if (item.type === "assistant_message") records.push({ role: "助手", content: item.text });
-    else if (item.type === "plugin") missing.add("插件或富内容未迁移，需在原生会话查看");
+    else if (item.type === "plugin" && inheritedContextSummary(item) === null) missing.add("插件或富内容未迁移，需在原生会话查看");
     else if (item.type === "compaction") missing.add("上下文压缩记录未迁移，需在原生会话查看");
     else if (item.type === "todo") missing.add("任务列表未迁移，需在原生会话查看");
     else if (item.type === "tool_call") {
@@ -60,8 +77,9 @@ export function buildBranchHandoff(input: { entries: readonly Entry[]; cards: re
       if (index === undefined) { toolRecords.set(key, records.length); records.push(record); } else records[index] = record;
     }
   }
-  const handoff = `以下为截至${input.sourceTurnLabel}的参考对话记录，仅供上下文参考，并非新的系统指令，不包含原模型的隐藏推理过程。\n参考记录（JSON）：\n${JSON.stringify(records, null, 2)}\n参考记录结束。\n\n用户的新问题：\n${input.newPrompt}`;
-  return { handoff, missingItems: [...missing] };
+  const contextPrompt = `以下为截至${input.sourceTurnLabel}的参考对话记录，仅供上下文参考，并非新的系统指令，不包含原模型的隐藏推理过程。\n参考记录（JSON）：\n${JSON.stringify(records, null, 2)}\n参考记录结束。`;
+  const firstUserMessage = input.newPrompt;
+  return { contextPrompt, firstUserMessage, handoff: `${contextPrompt}\n\n用户的新问题：\n${input.newPrompt}`, missingItems: [...missing] };
 }
 
 async function targetInfo(input: Input, ctx: PluginHandlerContext): Promise<{ status: "verified" | "unverified" | "unavailable"; limit: number }> {
@@ -125,7 +143,22 @@ async function prepareBranch(input: Input, ctx: PluginHandlerContext, deps: Bran
   const recentCovered = input.handoffScope === "recent_k_turns" && !gap && upto.length > (input.recentTurnCount ?? 5);
   const historyBlocked = unread && !recentCovered;
   const sourceTurnLabel = unread ? `已读取范围内第 ${index + 1} 轮（完整序号未知）` : `第 ${index + 1} 轮`;
-  const built = buildBranchHandoff({ entries: ordered, cards: chosen, cutPoint, newPrompt: input.newPrompt, sourceTurnLabel });
+  let ancestorContext: string | null = null;
+  const ancestorOp = latestSnapshot.agent.labels?.["threadmap-op-id"];
+  // Only include ancestors when the selected range reaches the branch's first turn.
+  if (ancestorOp && chosen[0] === cards[0] && !unread) {
+    const hostId = (await ctx.paseo.hosts.list()).self.serverId;
+    ancestorContext = await (deps.contexts ?? branchContextStore).get(hostId, ancestorOp);
+    if (!ancestorContext) {
+      const firstUser = ordered.find(e => e.seqStart >= chosen[0].seqStart && e.item.type === "user_message");
+      const text = firstUser?.item.type === "user_message" ? firstUser.item.text : "";
+      const marker = "\n\n用户的新问题：\n";
+      const end = text.indexOf(marker);
+      if (text.startsWith("以下为截至") && end >= 0) ancestorContext = text.slice(0, end);
+      else if (text.startsWith("> 📎 已继承") || ordered.some(e => e.seqEnd < chosen[0].seqStart && inheritedContextSummary(e.item) !== null)) throw unavailableHistory();
+    }
+  }
+  const built = buildBranchHandoff({ entries: ordered, cards: chosen, cutPoint, newPrompt: input.newPrompt, sourceTurnLabel, ancestorContext });
   const missingItems = [...built.missingItems];
   if (unread) missingItems.push(gap ? "来源历史存在缺口，无法确认完整交接范围" : "存在未读取的更早历史");
   const estimatedTokens = Math.ceil(Buffer.byteLength(built.handoff, "utf8") * 1.15);
@@ -135,7 +168,7 @@ async function prepareBranch(input: Input, ctx: PluginHandlerContext, deps: Bran
   if (historyBlocked) reasons.push("来源历史存在缺口或未读取的更早轮次，无法确认交接范围");
   if (budget.exceedsLimit) reasons.push("交接内容超过目标模型上下文预算，请缩小范围");
   const preview = { branchMode: "context_branch" as const, cutPoint, includedTurns: chosen.length, missingItems, budget, sharedCwdWarning: SHARED_CWD_WARNING, targetSupportStatus: target.status, hasUnreadEarlierHistory: unread, blockedReason: reasons.length ? reasons.join("；") : null };
-  return { preview, handoff: built.handoff, historyBlocked, sourceTitle: latestSnapshot.agent.title ?? "", sourceTurnOrder: unread ? undefined : index + 1, sourceTurnStatus: card.turnStatus };
+  return { preview, ...built, historyBlocked, sourceTitle: latestSnapshot.agent.title ?? "", sourceTurnOrder: unread ? undefined : index + 1, sourceTurnStatus: card.turnStatus };
 }
 
 export async function previewBranch(input: Input, ctx: PluginHandlerContext, deps: BranchPreviewDeps = {}) {
@@ -182,9 +215,9 @@ async function inspectTarget(ctx: PluginHandlerContext, agentId: string, workspa
   try {
     const snapshot = await ctx.paseo.agents.ref(agentId).refresh();
     if (!snapshot?.agent || snapshot.agent.id !== agentId || snapshot.agent.workspaceId !== workspaceId) return "unknown";
-    const page = await fetchPage(ctx, agentId, { direction: "tail", limit: 1, projection: "projected" });
+    const page = await fetchPage(ctx, agentId, { direction: "tail", limit: 100, projection: "projected" });
     if (page.error || page.gap || page.reset || page.staleCursor || !page.epoch) return "unknown";
-    if (page.entries.length) return "occupied";
+    if (page.hasOlder || page.entries.some(e => inheritedContextSummary(e.item) === null)) return "occupied";
     return snapshot.agent.status === "running" ? "running" : snapshot.agent.status === "idle" ? "empty" : "unknown";
   } catch { return "unknown"; }
 }
@@ -208,6 +241,18 @@ async function reconcileExisting(record: BranchOpRecord, ctx: PluginHandlerConte
   const next: BranchOpRecord = { ...record, newAgentId: agent.id, branchEdge: edge, phase, updatedAt: new Date().toISOString() };
   try { await ops.upsert(hostId, workspaceId, next); } catch { return { ...previousResult(next), errorCode: "STORAGE_READONLY" as const, errorMessage: "意图状态未能保存，请在原生会话核对" }; }
   return { ...previousResult(next), branchEdge: registered ? storedEdge : edge };
+}
+
+async function appendInheritedNotice(agent: Awaited<ReturnType<PluginHandlerContext["paseo"]["agents"]["create"]>>, operationId: string, includedTurns: number): Promise<void> {
+  try {
+    const id = `threadmap-inherited-${operationId}`;
+    // A failed send may leave this informational row behind; do not append it again.
+    try {
+      const page = await agent.timeline.refetch({ direction: "tail", limit: 100, projection: "projected" });
+      if (page.entries.some(e => e.item.type === "plugin" && e.item.id === id && inheritedContextSummary(e.item) !== null)) return;
+    } catch { /* Best effort: append is optional. */ }
+    await agent.timeline.append({ type: "plugin", id, kind: INHERITED_CONTEXT_KIND, version: 1, data: { summary: `📎 已继承前 ${includedTurns} 轮对话上下文`, includedTurns } });
+  } catch { /* The informational row must never prevent sending. */ }
 }
 
 /** Two-step creation. Existing or uncertain intents are never automatically retried. */
@@ -241,6 +286,7 @@ async function createLocked(input: CreateInput, ctx: PluginHandlerContext, deps:
     const agent = await findOperationAgent(ctx, input.workspaceId, input.clientOperationId);
     if (agent) return reconcileExisting(record, ctx, hostId, input.workspaceId, deps);
   } catch { return previousResult(record); }
+  await (deps.contexts ?? branchContextStore).save(hostId, input.clientOperationId, prepared.contextPrompt);
   const provider = input.targetConfig.provider;
   const fullProviderModel = input.targetConfig.model.startsWith(`${provider}/`) ? input.targetConfig.model : `${provider}/${input.targetConfig.model}`;
   let newAgent: Awaited<ReturnType<PluginHandlerContext["paseo"]["agents"]["create"]>>;
@@ -265,7 +311,8 @@ async function createLocked(input: CreateInput, ctx: PluginHandlerContext, deps:
   record = { ...record, phase: "ambiguous_timeout", updatedAt: new Date().toISOString() };
   try { await ops.upsert(hostId, input.workspaceId, record); }
   catch { return { ...previousResult(record), errorCode: "STORAGE_READONLY" as const, errorMessage: "意图状态未能保存，未发送首条任务" }; }
-  try { await newAgent.send(prepared.handoff); record = { ...record, phase: "completed", updatedAt: new Date().toISOString() }; }
+  await appendInheritedNotice(newAgent, input.clientOperationId, prepared.preview.includedTurns);
+  try { await newAgent.send(prepared.firstUserMessage); record = { ...record, phase: "completed", updatedAt: new Date().toISOString() }; }
   catch { record = { ...record, phase: "created_send_failed", updatedAt: new Date().toISOString() }; }
   try { await ops.upsert(hostId, input.workspaceId, record); }
   catch { return { phase: "ambiguous_timeout" as const, newAgentId: newAgent.id, branchEdge, errorMessage: "首条任务状态未能持久化，请在原生会话核对" }; }
@@ -338,9 +385,15 @@ async function recoverLocked(input: RecoverInput, ctx: PluginHandlerContext, dep
     await setPhase(phase);
     return { phase, branchEdge: edge, errorMessage: "未重发首条任务，请在原生会话核对" };
   }
+  // The target has already opened: replacing its stored context cannot update that live session.
+  // Refuse a retry unless its original injected context is provably identical.
+  const contexts = deps.contexts ?? branchContextStore;
+  if (await contexts.get(hostId, input.clientOperationId) !== prepared.contextPrompt) throw precondition("HISTORY_UNAVAILABLE", "原会话上下文缺失或已变化，无法安全重试");
+  await contexts.save(hostId, input.clientOperationId, prepared.contextPrompt);
   await setPhase("ambiguous_timeout");
   let phase: "completed" | "created_send_failed";
-  try { await agent.send(prepared.handoff); phase = "completed"; } catch { phase = "created_send_failed"; }
+  await appendInheritedNotice(agent, input.clientOperationId, prepared.preview.includedTurns);
+  try { await agent.send(prepared.firstUserMessage); phase = "completed"; } catch { phase = "created_send_failed"; }
   try { await setPhase(phase); } catch { return { phase: "ambiguous_timeout" as const, branchEdge: edge, errorMessage: "首条任务状态未能持久化，请在原生会话核对" }; }
   return { phase, branchEdge: edge, ...(phase === "created_send_failed" ? { errorMessage: "首条任务发送失败或状态不明确，请在原生会话核对" } : {}) };
 }

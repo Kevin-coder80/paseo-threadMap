@@ -67,8 +67,12 @@ export function applyWorkspaceEvent(state: LiveState, event: WorkspaceEvent): Li
     return { ...state, graph: { ...state.graph, sessions: [...state.graph.sessions.filter(s => s.agentId !== event.session.agentId), event.session] } };
   }
   if (event.type === 'edge_upsert') {
-    const edge = event.edge;
+    let edge = event.edge;
     if (!tree.has(edge.fromAgentId) || (edge.kind !== 'branch' && !tree.has(edge.toAgentId))) return state;
+    if (edge.kind === 'branch') {
+      const first = state.graph.cards.filter(c => c.agentId === edge.toAgentId).sort((a, b) => a.displayOrder - b.displayOrder || a.seqStart - b.seqStart)[0];
+      if (first) edge = { ...edge, toCardId: first.cardId };
+    }
     if (JSON.stringify(state.graph.edges.find(e => e.edgeId === edge.edgeId)) === JSON.stringify(edge)) return state;
     const graph = { ...state.graph, edges: [...state.graph.edges.filter(e => e.edgeId !== edge.edgeId), edge] };
     return { ...state, graph, updatedParents: 'toCardId' in edge ? updateParents(state, graph, edge.toCardId) : state.updatedParents };

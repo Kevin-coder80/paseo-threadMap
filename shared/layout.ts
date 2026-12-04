@@ -219,7 +219,8 @@ export function computeHorizontalTreeLayout(cards: readonly TurnCard[], edges: r
 export function placeNewTreeCards(existing: Readonly<Record<string, CardPosition>>, cards: readonly TurnCard[], edges: readonly GraphEdge[], rootAgentId: string): Record<string, CardPosition> {
   const proposed = computeHorizontalTreeLayout(cards, edges, { rootAgentId });
   const result = { ...existing };
-  const overlaps = (p: CardPosition) => Object.values(result).some(q => p.x < q.x + DEFAULT_CARD_WIDTH && p.x + DEFAULT_CARD_WIDTH > q.x && p.y < q.y + DEFAULT_CARD_HEIGHT && p.y + DEFAULT_CARD_HEIGHT > q.y);
+  const activeIds = new Set(cards.map(c => c.cardId));
+  const overlaps = (p: CardPosition) => Object.entries(result).some(([id, q]) => activeIds.has(id) && p.x < q.x + DEFAULT_CARD_WIDTH && p.x + DEFAULT_CARD_WIDTH > q.x && p.y < q.y + DEFAULT_CARD_HEIGHT && p.y + DEFAULT_CARD_HEIGHT > q.y);
   const ordered = [...cards].sort((a, b) => proposed[a.cardId]!.y - proposed[b.cardId]!.y || proposed[a.cardId]!.x - proposed[b.cardId]!.x);
   for (const card of ordered) if (!result[card.cardId]) {
     const previous = orderedCards(cards.filter(c => c.agentId === card.agentId && c.displayOrder < card.displayOrder && result[c.cardId])).at(-1);

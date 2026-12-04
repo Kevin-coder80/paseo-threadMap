@@ -117,6 +117,16 @@ test('detail text, deduplicated tools, bounded output, rich blocks and epoch mis
  const input={workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:7}; const result=await getTurnDetail(input,m.ctx,{cache:new DetailCache()}); assert.equal(result.userContent,'question');assert.equal(result.assistantContent,'answer');assert.equal(result.tools.length,1);assert.equal(result.tools[0].truncated,true);assert.equal(result.tools[0].outputSummary.length,8192);assert.deepEqual(result.richBlocks.map(b=>b.kind),['images','plugin','compaction','todo']);
  const mismatch=await getTurnDetail({...input,epoch:'old'},m.ctx,{cache:new DetailCache()});assert.equal(mismatch.isPartial,true);assert.match(mismatch.unavailableReason,/版本/);
 });
+test('detail separates inherited badge from clean user question',async()=>{
+ const m=mock(); m.pages.a=[entry(1,'user_message',{text:'> 📎 已继承前 2 轮对话上下文\n\n你好'},'t'),entry(2,'assistant_message',{text:'回答'},'t')];
+ const result=await getTurnDetail({workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:2},m.ctx,{cache:new DetailCache()});
+ assert.equal(result.userContent,'你好'); assert.deepEqual(result.richBlocks,[{kind:'inherited_context',summary:'📎 已继承前 2 轮对话上下文'}]);
+});
+test('detail finds adjacent standalone inherited plugin notice without reporting rich content',async()=>{
+ const m=mock(); m.pages.a=[{seqStart:1,seqEnd:1,item:{type:'plugin',id:'notice',pluginId:'paseo-threadmap',kind:'inherited-context',version:1,data:{summary:'📎 已继承前 2 轮对话上下文',includedTurns:2}}},entry(2,'user_message',{text:'你好'},'t'),entry(3,'assistant_message',{text:'回答'},'t')];
+ const result=await getTurnDetail({workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:2,seqEnd:3},m.ctx,{cache:new DetailCache()});
+ assert.equal(result.userContent,'你好'); assert.deepEqual(result.richBlocks,[{kind:'inherited_context',summary:'📎 已继承前 2 轮对话上下文'}]);
+});
 test('LRU entry and byte limits evict least recently used',()=>{
  const val=x=>({userContent:x,assistantContent:'',tools:[],richBlocks:[],isPartial:false}); const c=new DetailCache(10000,2);c.set('a','w',val('a'));c.set('b','w',val('b'));c.get('a');c.set('c','w',val('c'));assert.equal(c.get('b'),undefined);assert.ok(c.get('a'));c.clear('w');assert.equal(c.get('a'),undefined);
  const small=new DetailCache(160,128);small.set('a','w',val('x'.repeat(20)));small.set('b','w',val('y'.repeat(20)));assert.equal(small.get('a'),undefined);assert.ok(small.get('b'));

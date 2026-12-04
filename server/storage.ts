@@ -229,6 +229,50 @@ export class BranchOpStore {
 }
 export const branchOpStore = new BranchOpStore();
 
+/** Sensitive inherited history is kept separately from the content-free intent log. */
+export class BranchContextStore {
+  private readonly cache = new Map<string, string>();
+  private readonly baseDir: string;
+  constructor(baseDir = join(homedir(), ".paseo", "plugin-data", "paseo-threadmap")) { this.baseDir = baseDir; }
+  private directory(hostId: string): string { return join(this.baseDir, safeId(hostId), "branch-contexts"); }
+  private key(hostId: string, operationId: string): string { return JSON.stringify([hostId, operationId]); }
+  async save(hostId: string, operationId: string, text: string): Promise<void> {
+    const dir = this.directory(hostId), filename = `${safeId(operationId)}.txt`, queueKey = join(dir, filename);
+    const previous = queues.get(queueKey) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(async () => {
+      let existing: string | null = null;
+      try { existing = await readFile(join(dir, filename), "utf8"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      if (existing !== null && existing !== text) throw new Error("Branch context operation ID already in use");
+      if (existing === null) await atomicWrite(dir, filename, text);
+      this.cache.set(this.key(hostId, operationId), text);
+    });
+    const tail = current.then(() => {}, () => {}); queues.set(queueKey, tail);
+    try { await current; } finally { if (queues.get(queueKey) === tail) queues.delete(queueKey); }
+  }
+  async get(hostId: string, operationId: string): Promise<string | null> {
+    const key = this.key(hostId, operationId), cached = this.cache.get(key);
+    if (cached !== undefined) return cached;
+    try { const text = await readFile(join(this.directory(hostId), `${safeId(operationId)}.txt`), "utf8"); this.cache.set(key, text); return text; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+  }
+  async getByOperationId(operationId: string): Promise<string | null> {
+    const filename = `${safeId(operationId)}.txt`;
+    let hosts: string[];
+    try { hosts = await readdir(this.baseDir); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+    let found: string | null = null;
+    for (const host of hosts.filter(name => /^[a-f0-9]{64}$/.test(name))) {
+      try {
+        const text = await readFile(join(this.baseDir, host, "branch-contexts", filename), "utf8");
+        if (found !== null && found !== text) throw new Error("Ambiguous branch context operation ID");
+        found = text;
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    return found;
+  }
+}
+export const branchContextStore = new BranchContextStore();
+
 // Hashing makes path components non-traversable and prevents sanitization collisions.
 function safeId(id: string): string {
   if (!id) throw new Error("Storage identifier must not be empty");

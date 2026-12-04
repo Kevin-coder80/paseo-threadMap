@@ -37,6 +37,15 @@ test('handoff from full timeline is cut at turn three and excludes turn four',as
  assert.equal(r.budget.estimatedTokens,Math.ceil(Buffer.byteLength(b.handoff)*1.15));
 });
 
+test('branch preview includes ancestor context in budget for a grandchild',async()=>{
+ const parent=buildBranchHandoff({entries:turns(1),cards:[{seqStart:1}],cutPoint:{sourceSeqEnd:2},newPrompt:'child question',sourceTurnLabel:'第 1 轮'});
+ const entries=[e(1,'user_message',parent.firstUserMessage,'t1'),e(2,'assistant_message','child answer','t1')];
+ const m=mock({entries,agent:{labels:{'threadmap-op-id':'parent-op'}}}); m.ctx.paseo.hosts={list:async()=>({self:{serverId:'h'}})};
+ const contexts={get:async(host,op)=>host==='h'&&op==='parent-op'?parent.contextPrompt:null,save:async()=>{}};
+ const result=await previewBranch({...input,sourceCardId:id(1)},m.ctx,{contexts});
+ const expected=buildBranchHandoff({entries,cards:[{seqStart:1}],cutPoint:{sourceSeqEnd:2},newPrompt:input.newPrompt,sourceTurnLabel:'第 1 轮',ancestorContext:parent.contextPrompt});
+ assert.equal(result.budget.estimatedTokens,Math.ceil(Buffer.byteLength(expected.handoff)*1.15));
+});
 test('25 page limit blocks full history, but a provable recent K is allowed',async()=>{
  const m=mock({entries:turns(30),size:2}), x={...input,sourceCardId:id(29)};
  const full=await previewBranch(x,m.ctx); assert.equal(m.calls.length,25); assert.equal(full.hasUnreadEarlierHistory,true); assert.ok(full.blockedReason); assert.match(full.missingItems.join(),/未读取/);

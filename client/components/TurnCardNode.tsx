@@ -1,4 +1,5 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useState } from "react";
 import { DEFAULT_CARD_HEIGHT, DEFAULT_CARD_WIDTH } from "../../shared/layout";
@@ -30,7 +31,7 @@ export function TurnCardNode({ card, rootAgentId, position, theme, selected, hig
     </View>
     <View style={{ position: "absolute", right: -15, top: DEFAULT_CARD_HEIGHT / 2 - 14, gap: 8, alignItems: "center" }}>
       {hasChildren && <Pressable accessibilityRole="button" accessibilityLabel={isCollapsed ? `展开，隐藏 ${hiddenCount} 张` : "折叠后续"} onPress={onToggleCollapse} style={{ minWidth: 28, height: 28, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, alignItems: "center", justifyContent: "center" }}><Text style={{ color: hasUpdates ? c.statusWarning : c.accent, fontSize: 12 }}>{isCollapsed ? `+${hiddenCount}${hasUpdates ? "·" : ""}` : "−"}</Text></Pressable>}
-      <Pressable accessibilityRole="button" accessibilityLabel="从此轮分叉" disabled={card.turnStatus !== "completed"} onPress={onCreateBranch} style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, alignItems: "center", justifyContent: "center", opacity: card.turnStatus === "completed" ? 1 : 0.4 }}><Text style={{ color: c.accent }}>+</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="从此轮分叉" disabled={card.turnStatus !== "completed"} onPress={onCreateBranch} style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, alignItems: "center", justifyContent: "center", opacity: card.turnStatus === "completed" ? 1 : 0.4 }}>{hasChildren ? <Icon name="Split" size={14} color={c.accent} /> : <Text style={{ color: c.accent }}>+</Text>}</Pressable>
     </View>
   </View>;
 }

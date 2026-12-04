@@ -3,11 +3,13 @@ import { getGraphRpc, loadOlderTurnsRpc, getTurnDetailRpc, saveLayoutRpc, recove
 import { getWorkspaceGraph, loadOlderTurns } from "./server/index-loader";
 import { detailCache, getTurnDetail } from "./server/detail-loader";
 import { fileL1MetaStore } from "./server/storage";
+import { registerBranchContextHook } from "./server/branch-context-hook";
 import { followUpService } from "./server/followup";
 import { createBranch, previewBranch, recoverBranch } from "./server/branch-orchestrator";
 import { SyncManager } from "./server/sync-manager";
 
 export default function contribute(server: PluginServerContext) {
+  registerBranchContextHook(server);
   const syncManager = new SyncManager();
   syncManager.attachHooks(server);
   server.handle(watchWorkspaceSubscription, (input, ctx) => { syncManager.subscribe(input, ctx); });

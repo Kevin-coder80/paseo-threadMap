@@ -18,6 +18,7 @@ test('中间节点与显式分支在右下，末节点追问在正右并避让',
   assert.equal(inlineModeForCard('middle',edges),'branch');assert.equal(inlineModeForCard('branched',edges),'branch');assert.equal(inlineModeForCard('tail',edges),'followup');assert.equal(inlineModeForCard('tail',edges,true),'branch');
   const source={x:100,y:200};assert.deepEqual(inlinePosition(source,'branch',{source}),{x:500,y:504});assert.deepEqual(inlinePosition(source,'followup',{source}),{x:500,y:200});
   assert.deepEqual(inlinePosition(source,'followup',{source,occupied:{x:500,y:200}}),{x:500,y:504});
+  assert.deepEqual(inlinePosition(source,'branch',{source,archivedGhost:{x:500,y:504}},new Set(['source'])),{x:500,y:504});
 });
 test('原地追问成功清稿，运行中与不确定状态保留草稿并互斥',async()=>{
   const store=new DraftStore(), agent='a';store.setFollowUpDraft(agent,'你好');let release;

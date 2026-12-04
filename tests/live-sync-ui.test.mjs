@@ -57,6 +57,9 @@ test('real branch turn replaces pending root and preserves position and edge',()
  assert.equal(s.graph.cards.some(c=>c.cardId==='b:root'),false); assert.ok(s.graph.cards.some(c=>c.cardId==='b:real'));
  assert.deepEqual(s.positions['b:real'],{x:721,y:315}); assert.equal(s.positions['b:root'],undefined);
  assert.equal(s.graph.edges.find(e=>e.edgeId==='branch').toCardId,'b:real');
+ // A subsequent raw L1 edge_upsert with ':root' must not overwrite the resolved real card target
+ s=applyWorkspaceEvent(s,{type:'edge_upsert',edge});
+ assert.equal(s.graph.edges.find(e=>e.edgeId==='branch').toCardId,'b:real');
 });
 
 test('selected text defers body updates and release applies only the newest value',()=>{

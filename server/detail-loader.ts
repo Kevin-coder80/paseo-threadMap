@@ -2,6 +2,8 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { RichBlockSummary, ToolDetailItem } from "../shared/models.js";
 import { fetchPage } from "./index-loader.js";
+import { extractDisplayUserText, extractInheritedBadge } from "./projector.js";
+import { inheritedContextSummary } from "../shared/inherited-context.js";
 
 type Input = { workspaceId: string; agentId: string; cardId: string; epoch: string; seqStart: number; seqEnd: number };
 type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; isPartial: boolean; unavailableReason?: string };
@@ -59,12 +61,23 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
   entries.sort((a,b) => a.seqStart - b.seqStart);
   if (!entries.length || entries[0].seqStart > input.seqStart || entries.at(-1)!.seqEnd < input.seqEnd) return partial("轮次条目缺失，请刷新图后重试");
   const users: string[] = [], assistants: string[] = [], richBlocks: RichBlockSummary[] = [];
+  // The notice is a standalone row immediately before the first user turn, outside its card range.
+  if (input.seqStart > 0) {
+    try {
+      const prior = await fetchPage(ctx, input.agentId, { direction: "before", cursor: { epoch: input.epoch, seq: input.seqStart }, limit: 1, projection: "projected" }, deps.signal);
+      if (prior.epoch === input.epoch && !prior.error && !prior.gap && !prior.reset && !prior.staleCursor) {
+        const last = prior.entries.at(-1);
+        const badge = last && last.seqEnd + 1 === input.seqStart ? inheritedContextSummary(last.item) : null;
+        if (badge) richBlocks.push({ kind: "inherited_context", summary: badge });
+      }
+    } catch (error) { if (deps.signal?.aborted) throw error; /* A missing optional notice must not hide the turn. */ }
+  }
   const tools = new Map<string, ToolDetailItem>(); let anonymous = 0;
   for (const entry of entries) {
     const item = entry.item;
-    if (item.type === "user_message") { users.push(item.text); if (item.images?.length) richBlocks.push({ kind: "images", summary: `图片 ${item.images.length} 张，请在原生会话查看` }); }
+    if (item.type === "user_message") { users.push(extractDisplayUserText(item.text)); const badge = extractInheritedBadge(item.text); if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge }); if (item.images?.length) richBlocks.push({ kind: "images", summary: `图片 ${item.images.length} 张，请在原生会话查看` }); }
     else if (item.type === "assistant_message") assistants.push(item.text);
-    else if (item.type === "plugin") richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` });
+    else if (item.type === "plugin") { const badge = inheritedContextSummary(item); if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge }); else richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` }); }
     else if (item.type === "compaction") richBlocks.push({ kind: "compaction", summary: "上下文压缩记录，请在原生会话查看" });
     else if (item.type === "todo") richBlocks.push({ kind: "todo", summary: `任务列表：${item.items.length} 项，请在原生会话查看` });
     else if (item.type === "tool_call") {

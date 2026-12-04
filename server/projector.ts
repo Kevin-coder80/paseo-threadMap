@@ -1,4 +1,5 @@
 import type { GraphEdge, TurnCard, TurnStatus, ToolStatus } from "../shared/models.js";
+import { inheritedContextSummary } from "../shared/inherited-context.js";
 
 export { migrateAnchoredPositions } from "../shared/anchor-migration.js";
 
@@ -9,7 +10,7 @@ export interface TimelineEntry {
   seqEnd: number;
   turnId?: string | null;
   model?: string | null;
-  item: { type: string; text?: string; images?: unknown[]; callId?: string | null; status?: string; model?: string | null };
+  item: { type: string; text?: string; images?: unknown[]; callId?: string | null; status?: string; model?: string | null; kind?: string; pluginId?: string; version?: number; data?: unknown };
 }
 
 export interface ProjectTimelineOptions {
@@ -24,6 +25,17 @@ export interface ProjectTimelineOptions {
   activeTurnId?: string | null;
   /** Explicit lifecycle evidence, keyed by cardId; never inferred from tool cancellation. */
   turnStatuses?: ReadonlyMap<string, TurnStatus>;
+}
+
+const HANDOFF_END_MARKER = "\n参考记录结束。\n\n用户的新问题：\n";
+export function extractInheritedBadge(text: string): string | null {
+  return /^> (📎 已继承[^\r\n]*)\r?\n\r?\n/.exec(text)?.[1] ?? null;
+}
+export function extractDisplayUserText(text: string): string {
+  text = text.replace(/^> 📎 已继承[^\r\n]*\r?\n\r?\n/, "");
+  if (!text.startsWith("以下为截至")) return text;
+  const idx = text.indexOf(HANDOFF_END_MARKER);
+  return idx >= 0 ? text.slice(idx + HANDOFF_END_MARKER.length) : text;
 }
 
 function preview(text: string, limit: number): string {
@@ -77,14 +89,14 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     }
     const statuses = [...calls.values(), ...anonymous];
     const toolStatus: ToolStatus = statuses.includes("running") ? "running" : statuses.includes("failed") ? "failed" : "idle";
-    const userText = group.filter(e => e.item.type === "user_message").map(e => e.item.text ?? "").join("\n");
+    const userText = group.filter(e => e.item.type === "user_message").map(e => extractDisplayUserText(e.item.text ?? "")).join("\n");
     const assistantText = group.filter(e => e.item.type === "assistant_message").map(e => e.item.text ?? "").join("\n");
     const userPreview = withinBytes(preview(userText, 240), 2048);
     const assistantPreview = withinBytes(preview(assistantText, 320), 2048 - Buffer.byteLength(userPreview, "utf8"));
     const explicitStatus = options.turnStatuses?.get(cardId);
     const hasError = group.some(e => e.item.type === "error");
     const hasUserImages = group.some(e => e.item.type === "user_message" && !!e.item.images?.length);
-    const hasRichContent = hasUserImages || group.some(e => ["plugin", "compaction", "todo"].includes(e.item.type));
+    const hasRichContent = hasUserImages || group.some(e => (e.item.type === "plugin" && inheritedContextSummary(e.item) === null) || ["compaction", "todo"].includes(e.item.type));
     if (!userText.trim() && !assistantText.trim() && statuses.length === 0 && !hasError && !hasUserImages) return [];
     const turnStatus: TurnStatus = explicitStatus === "failed" || (hasError && !assistantText.trim()) ? "failed"
       : explicitStatus === "canceled" || explicitStatus === "interrupted" ? explicitStatus

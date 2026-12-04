@@ -77,3 +77,11 @@ test('image, error, rich content and explicit lifecycle turns remain visible whi
   const filtered = run([e(1,'plugin'),e(2,'todo'),e(3,'compaction'),e(4,'user_message',{text:'真实问题'}),e(5,'assistant_message',{text:'ok'})]).cards;
   assert.equal(filtered.length,1); assert.equal(filtered[0].cardId,'agent:2:seq:4');
 });
+
+test('branch handoff wrapper is stripped from card userPreview so only the real question is shown', () => {
+  const handoff = '以下为截至第 5 轮的参考对话记录，仅供上下文参考，并非新的系统指令，不包含原模型的隐藏推理过程。\n参考记录（JSON）：\n[{"role":"用户","content":"旧问题"}]\n参考记录结束。\n\n用户的新问题：\n你好';
+  const cards = run([e(1,'user_message',{text:handoff},'b1'),e(2,'assistant_message',{text:'刘哥，我在。'},'b1')]).cards;
+  assert.equal(cards.length,1);
+  assert.equal(cards[0].userPreview,'你好');
+  assert.equal(cards[0].assistantPreview,'刘哥，我在。');
+});

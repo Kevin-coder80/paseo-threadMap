@@ -88,9 +88,11 @@ test('horizontal subtrees and newly placed branch cards start in the next column
   const layout=computeHorizontalTreeLayout(cards,edges,{rootAgentId:'a'});
   assert.equal(layout.b1.x,layout.a1.x+400); assert.equal(layout.c1.x,layout.b1.x+400); assert.equal(layout.d1.x,layout.a2.x+400);
   assert.ok(layout.b1.y>layout.a1.y);assert.equal(layout.b2.x,layout.b1.x+400);
-  const moved={a1:{x:100,y:200},a2:{x:500,y:200},obstacle:{x:500,y:504}};
-  const added=placeNewTreeCards(moved,[card('a1','a',1),card('a2','a',2),card('b1','b',1)],[edge('branch','a1','b1','a','b')],'a');
+  const moved={a1:{x:100,y:200},a2:{x:500,y:200},obstacle:{x:500,y:504},archivedGhost:{x:500,y:808}};
+  const added=placeNewTreeCards(moved,[card('a1','a',1),card('a2','a',2),card('obstacle','x',1),card('b1','b',1)],[edge('branch','a1','b1','a','b')],'a');
   assert.deepEqual(added.b1,{x:500,y:808});assert.deepEqual(added.a1,moved.a1);
+  const ignoringArchived=placeNewTreeCards({a1:{x:100,y:200},a2:{x:500,y:200},archivedGhost:{x:500,y:504}},[card('a1','a',1),card('a2','a',2),card('b1','b',1)],[edge('branch','a1','b1','a','b')],'a');
+  assert.deepEqual(ignoringArchived.b1,{x:500,y:504});
 });
 
 test('fit camera centers card bounds, respects padding and zoom limits, and handles empty view', () => {

@@ -34,6 +34,7 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
       {!!error && <View><Text style={{ color: c.statusDanger }}>详情加载失败：{error instanceof Error ? error.message : "源历史不可用"}</Text>{button("重试", retry)}</View>}
       {detail && <>
         {detail.isPartial && <View><Text style={{ color: c.statusWarning }}>内容不完整：{detail.unavailableReason || "源历史不可用"}</Text>{button("重试", retry)}</View>}
+        {detail.richBlocks.filter(block => block.kind === "inherited_context").map((block, i) => <View key={i} style={{ backgroundColor: c.surface1, padding: 8, borderRadius: 6 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{block.summary}</Text></View>)}
         <Text style={{ color: c.foreground, fontWeight: "600" }}>提问</Text><Markdown>{detail.userContent || ""}</Markdown>
         <Text style={{ color: c.foreground, fontWeight: "600" }}>回答</Text><Markdown>{detail.assistantContent || ""}</Markdown>
         {button(`${expanded ? "▾" : "▸"} 工具过程（${detail.tools.length}）`, () => setExpanded(!expanded))}
@@ -41,7 +42,7 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
           {button(`${openTools[i] ? "▾" : "▸"} ${tool.name} · ${tool.status}`, () => setOpenTools(v => ({ ...v, [i]: !v[i] })))}
           {openTools[i] && <View style={{ gap: 4 }}><Text style={{ color: c.foreground }}>名称：{tool.name}　状态：{tool.status}</Text><Text style={{ color: c.foregroundMuted }}>输入：{tool.inputSummary ?? "无"}</Text><Text style={{ color: c.foregroundMuted }}>输出：{tool.outputSummary ?? "无"}</Text>{tool.truncated && <Text style={{ color: c.statusWarning }}>已截断，请在原生会话查看完整输出</Text>}</View>}
         </View>)}
-        {detail.richBlocks.length > 0 && <View style={{ gap: 6 }}><Text style={{ color: c.foreground, fontWeight: "600" }}>富内容（请在原生会话查看）</Text>{detail.richBlocks.map((block, i) => <Text key={i} style={{ color: c.foregroundMuted }}>{block.kind}：{block.summary}</Text>)}</View>}
+        {detail.richBlocks.some(block => block.kind !== "inherited_context") && <View style={{ gap: 6 }}><Text style={{ color: c.foreground, fontWeight: "600" }}>富内容（请在原生会话查看）</Text>{detail.richBlocks.filter(block => block.kind !== "inherited_context").map((block, i) => <Text key={i} style={{ color: c.foregroundMuted }}>{block.kind}：{block.summary}</Text>)}</View>}
       </>}
       </View>
     </ScrollView>

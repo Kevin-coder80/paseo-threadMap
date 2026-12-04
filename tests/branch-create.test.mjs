@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 registerHooks({resolve(specifier,context,next){if(specifier.startsWith('.')&&specifier.endsWith('.js')&&context.parentURL?.includes('/paseo-threadMap/')&&!context.parentURL.includes('/node_modules/'))return next(specifier.slice(0,-3)+'.ts',context);return next(specifier,context);}});
 const {createBranch}=await import('../server/branch-orchestrator.ts');
-const {BranchOpStore,FileL1MetaStore,workspaceDataDir}=await import('../server/storage.ts');
+const {BranchContextStore,BranchOpStore,FileL1MetaStore,workspaceDataDir}=await import('../server/storage.ts');
 const {getWorkspaceGraph}=await import('../server/index-loader.ts');
 const {createBranchRpc}=await import('../shared/contracts.ts');
 const entry=(seq,type,text,turnId)=>({seqStart:seq,seqEnd:seq,turnId,item:{type,text}});
@@ -15,24 +15,30 @@ const input={workspaceId:'w',clientOperationId:'op1',sourceAgentId:'a',sourceCar
 function mock({available=true,window=64000,active,sendFail=false,metadataFail=false,createFail=false,sourceProvider='pi'}={}){
  const events=[], agent={id:'a',workspaceId:'w',title:'来源标题',provider:sourceProvider,status:active?'running':'idle',activeTurn:active?{turnId:active}:null,archivedAt:null,updatedAt:'2026-01-01'};
  const ref={refresh:async()=>({agent}),timeline:{refetch:async o=>({epoch:'ep',entries:o.direction==='tail'?entries:[],error:null,gap:false,staleCursor:false,reset:false,hasOlder:false,startCursor:{epoch:'ep',seq:1}})}};
- const newAgent={id:'child',setMetadata:async x=>{events.push(['metadata',x]);if(metadataFail)throw Error('metadata failure');},send:async x=>{events.push(['send',x]);if(sendFail)throw Error('secret text must never escape');}};
+ const newAgent={id:'child',timeline:{refetch:async()=>({entries:[]}),append:async item=>{events.push(['append',item]);}},setMetadata:async x=>{events.push(['metadata',x]);if(metadataFail)throw Error('metadata failure');},send:async x=>{events.push(['send',x]);if(sendFail)throw Error('secret text must never escape');}};
  const ctx={paseo:{hosts:{list:async()=>({self:{serverId:'h'}})},workspaces:{ref:()=>({refresh:async()=>({id:'w',workspaceDirectory:'/work/w'})})},providers:{listAvailable:async()=>({providers:[{provider:'pi',available},{provider:'better-paseo-antigravity',available}]}),listModels:async provider=>({provider,models:[{provider,id:provider==='pi'?'deepseek/deepseek-flash':'gemini-4-neon',contextWindowMaxTokens:window}]})},agents:{list:async()=>({entries:[],pageInfo:{nextCursor:null}}),ref:()=>ref,create:async x=>{events.push(['create',x]);if(createFail)throw Error('unknown failure');return newAgent;}}}};
  return {ctx,events,agent,newAgent};
 }
 async function fixture(fn){const root=await mkdtemp(join(tmpdir(),'tm-branch-create-'));try{await fn(root);}finally{await rm(root,{recursive:true,force:true});}}
-function deps(root,events){const ops=new BranchOpStore(root), store=new FileL1MetaStore(root);return {ops,store,l1:{addBranchEdge:async(...args)=>{events.push(['edge']);return store.addBranchEdge(...args);}}};}
+function deps(root,events){const ops=new BranchOpStore(root), store=new FileL1MetaStore(root);return {ops,store,contexts:new BranchContextStore(root),l1:{addBranchEdge:async(...args)=>{events.push(['edge']);return store.addBranchEdge(...args);}}};}
 
 test('intent, create without parent or prompt, lineage, send: order and L1 readback',()=>fixture(async root=>{
- const m=mock({metadataFail:true}), d=deps(root,m.events); const out=await createBranch(input,m.ctx,d);
+ const m=mock({metadataFail:true}), d=deps(root,m.events); const contexts=d.contexts; d.contexts={get:contexts.get.bind(contexts),save:async (...args)=>{await contexts.save(...args);m.events.push(['context']);}}; const out=await createBranch(input,m.ctx,d);
  assert.equal(createBranchRpc.output.safeParse(out).success,true);assert.equal(out.phase,'completed');assert.equal(out.newAgentId,'child');
  const create=m.events.find(e=>e[0]==='create')[1]; assert.deepEqual(create,{cwd:'/work/w',config:{provider:'pi/deepseek/deepseek-flash',modeId:'mode',thinkingOptionId:'high'},title:'分支',labels:{'threadmap-op-id':'op1'}});assert.ok(!('prompt' in create)&&!('parent' in create));
- assert.ok(m.events.findIndex(e=>e[0]==='create')<m.events.findIndex(e=>e[0]==='edge')); assert.ok(m.events.findIndex(e=>e[0]==='edge')<m.events.findIndex(e=>e[0]==='send'));
- const handoff=m.events.find(e=>e[0]==='send')[1]; assert.match(handoff,/question-1/);assert.match(handoff,/answer-3/);assert.doesNotMatch(handoff,/question-4|answer-4/);assert.ok(handoff.endsWith(input.newPrompt));
+ assert.ok(m.events.findIndex(e=>e[0]==='context')<m.events.findIndex(e=>e[0]==='create')); assert.ok(m.events.findIndex(e=>e[0]==='create')<m.events.findIndex(e=>e[0]==='edge')); assert.ok(m.events.findIndex(e=>e[0]==='edge')<m.events.findIndex(e=>e[0]==='send'));
+ const handoff=m.events.find(e=>e[0]==='send')[1]; assert.equal(handoff,input.newPrompt);
+ assert.deepEqual(m.events.find(e=>e[0]==='append')[1],{type:'plugin',id:'threadmap-inherited-op1',kind:'inherited-context',version:1,data:{summary:'📎 已继承前 3 轮对话上下文',includedTurns:3}}); assert.ok(m.events.findIndex(e=>e[0]==='append')<m.events.findIndex(e=>e[0]==='send'));
+ const context=await d.contexts.get('h','op1'); assert.match(context,/question-1/); assert.match(context,/answer-3/); assert.doesNotMatch(context,/question-4|answer-4|private-new-prompt/);
  const stored=await d.ops.get('h','w','op1');assert.equal(stored.phase,'completed');assert.equal(stored.branchEdge.edgeId,out.branchEdge.edgeId);assert.equal(stored.branchEdge.sourceSessionTitle,undefined);
  const path=join(workspaceDataDir('h','w',root),'branch-ops.v1.json'), raw=await readFile(path,'utf8');assert.equal((await stat(path)).mode&0o777,0o600);assert.doesNotMatch(raw,/private-new-prompt|question-1|answer-3|来源标题/);
  const graph=await getWorkspaceGraph({workspaceId:'w',agentId:'a'},m.ctx,{baseDir:root,l1:d.store});assert.deepEqual(graph.edges.filter(e=>e.kind==='branch'),[out.branchEdge]);
 }));
 
+test('notice append failure never blocks the pure user prompt',()=>fixture(async root=>{
+ const m=mock(),d=deps(root,m.events); m.newAgent.timeline.append=async()=>{throw Error('not supported');};
+ const result=await createBranch(input,m.ctx,d); assert.equal(result.phase,'completed'); assert.equal(m.events.find(e=>e[0]==='send')[1],input.newPrompt);
+}));
 test('lineage write failure leaves recoverable created_unregistered and does not send',()=>fixture(async root=>{
  const m=mock(), d=deps(root,m.events);d.l1={addBranchEdge:async()=>{m.events.push(['edge']);throw Error('disk error');}};
  const out=await createBranch(input,m.ctx,d);assert.equal(out.phase,'created_unregistered');assert.equal(out.newAgentId,'child');assert.equal(out.errorCode,'STORAGE_READONLY');assert.equal(m.events.some(e=>e[0]==='send'),false);assert.equal((await d.ops.get('h','w','op1')).phase,'created_unregistered');

@@ -6,9 +6,9 @@ export type InlineMode = "branch" | "followup";
 export function inlineModeForCard(cardId: string, edges: readonly GraphEdge[], explicitBranch = false): InlineMode {
   return explicitBranch || edges.some(e => e.kind !== "session_parent_unknown_turn" && e.fromCardId === cardId) ? "branch" : "followup";
 }
-export function inlinePosition(source: CardPosition, mode: InlineMode, positions: Readonly<Record<string, CardPosition>>): CardPosition {
+export function inlinePosition(source: CardPosition, mode: InlineMode, positions: Readonly<Record<string, CardPosition>>, visibleCardIds?: ReadonlySet<string>): CardPosition {
   const p = { x: source.x + DEFAULT_CARD_WIDTH + 80, y: source.y + (mode === "branch" ? DEFAULT_CARD_HEIGHT + 64 : 0) };
-  const occupied = Object.values(positions);
+  const occupied = visibleCardIds ? Object.entries(positions).filter(([id]) => visibleCardIds.has(id)).map(([, q]) => q) : Object.values(positions);
   while (occupied.some(q => p.x < q.x + DEFAULT_CARD_WIDTH && p.x + DEFAULT_CARD_WIDTH > q.x && p.y < q.y + DEFAULT_CARD_HEIGHT && p.y + 400 > q.y)) p.y += DEFAULT_CARD_HEIGHT + 64;
   return p;
 }
