@@ -3,8 +3,6 @@ import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, ScrollView, Text, View } from "react-native";
 import type { TurnCard, ToolDetailItem, RichBlockSummary, TurnImageItem } from "../../shared/models";
-import type { DraftStore } from "../state/draftStore";
-import { FollowUpComposer } from "./FollowUpComposer";
 import { InlineUiRenderer } from "./InlineUiRenderer";
 import { getActiveSelectionText, hasActiveTextSelection, observeTextSelection, preserveSelectionOnPress } from "../web";
 import { formatQuote } from "../state/branchFlow";
@@ -13,7 +11,7 @@ import { splitDetailSegments } from "../state/inlineUiParser";
 import { sanitizeDetailMarkdown } from "../state/markdownPreview";
 
 type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; isPartial: boolean; unavailableReason?: string };
-type Props = { workspaceId: string; targetAgentId: string; latestDisplayOrder: number; drafts: DraftStore; onAccepted(): void; onCreateBranch(): void; onQuoteBranch(text: string): void; card: TurnCard; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; loading: boolean; error: unknown; detail?: Detail; hasPendingPermission?: boolean; retry(): void; close(): void };
+type Props = { canFollowUp: boolean; followUpDisabledReason?: string; onFollowUp(prefillText?: string): void; onCreateBranch(): void; onQuoteBranch(text: string): void; card: TurnCard; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; loading: boolean; error: unknown; detail?: Detail; hasPendingPermission?: boolean; retry(): void; close(): void };
 
 function ImageGallery({ items, theme }: { items: TurnImageItem[]; theme: PluginWorkspacePanelProps["theme"] }) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -34,7 +32,7 @@ function ImageGallery({ items, theme }: { items: TurnImageItem[]; theme: PluginW
   </View>;
 }
 
-export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, drafts, onAccepted, onCreateBranch, onQuoteBranch, card, theme, navigation, loading, error, detail: incomingDetail, hasPendingPermission, retry, close }: Props) {
+export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, onCreateBranch, onQuoteBranch, card, theme, navigation, loading, error, detail: incomingDetail, hasPendingPermission, retry, close }: Props) {
   const container = useRef<View>(null), content = useRef<View>(null), selectionToolbar = useRef<View>(null);
   const [selectedText, setSelectedText] = useState("");
   const [protectedDetail, setProtectedDetail] = useState({ shown: incomingDetail, pending: undefined as Detail | undefined });
@@ -58,14 +56,14 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
     <View style={{ paddingHorizontal: 16, paddingVertical: 11, borderBottomWidth: 1, borderColor: c.border, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
       <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "700" }}>第 {card.displayOrder + 1} 轮详情</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        {pill("分叉", onCreateBranch, { disabled: card.turnStatus !== "completed", accent: card.turnStatus === "completed" })}
+        {pill("分叉", onCreateBranch, { disabled: card.turnStatus !== "completed" })}
         {navigation && pill(hasPendingPermission ? "去审批" : "原生会话", openNative, { warn: hasPendingPermission })}
         {pill("关闭", close)}
       </View>
     </View>
     {!!selectedText && <View ref={selectionToolbar} style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: c.surface0, borderBottomWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>已选文本：</Text>
-      {pill("引用追问", () => { drafts.setFollowUpDraft(targetAgentId, formatQuote(selectedText) + drafts.getFollowUpDraft(targetAgentId)); setSelectedText(""); }, { accent: true })}
+      {pill("引用追问", () => { onFollowUp(formatQuote(selectedText)); setSelectedText(""); }, { disabled: !canFollowUp, accent: canFollowUp })}
       {pill("划词建分支", () => { onQuoteBranch(selectedText); setSelectedText(""); }, { disabled: card.turnStatus !== "completed", accent: card.turnStatus === "completed" })}
     </View>}
     <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
@@ -94,7 +92,7 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
             <Text style={{ color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>回答</Text>
             {assistantSegments.length > 0 ? assistantSegments.map((seg, i) => {
               if (seg.kind === "markdown") return <Markdown key={`md-${i}`}>{seg.text}</Markdown>;
-              if (seg.kind === "ui") return <InlineUiRenderer key={`ui-${i}`} nodes={seg.nodes} theme={theme} onActionText={text => drafts.setFollowUpDraft(targetAgentId, text)} onOpenNative={navigation ? openNative : undefined} />;
+              if (seg.kind === "ui") return <InlineUiRenderer key={`ui-${i}`} nodes={seg.nodes} theme={theme} onActionText={text => onFollowUp(text)} onOpenNative={navigation ? openNative : undefined} />;
               return <View key={`un-${i}`} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 }}>
                 <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{seg.label}</Text>
                 {navigation && <Pressable accessibilityRole="button" onPress={openNative}><Text style={{ color: c.accent, fontSize: 12, fontWeight: "500" }}>打开原生会话</Text></Pressable>}
@@ -109,6 +107,28 @@ export function DetailDrawer({ workspaceId, targetAgentId, latestDisplayOrder, d
         </>}
       </View>
     </ScrollView>
-    <FollowUpComposer workspaceId={workspaceId} agentId={targetAgentId} displayOrder={card.displayOrder} latestDisplayOrder={latestDisplayOrder} drafts={drafts} theme={theme} navigation={navigation} onAccepted={onAccepted} />
+    <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>
+        {canFollowUp ? "在画布末节点后新建一轮追问" : (followUpDisabledReason || "当前暂不可追加")}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        disabled={!canFollowUp}
+        onPress={() => onFollowUp()}
+        style={{
+          paddingHorizontal: 14,
+          paddingVertical: 7,
+          borderRadius: 8,
+          backgroundColor: canFollowUp ? c.accent : c.surface0,
+          borderWidth: canFollowUp ? 0 : 1,
+          borderColor: c.border,
+          opacity: canFollowUp ? 1 : 0.6,
+        }}
+      >
+        <Text style={{ color: canFollowUp ? c.surface0 : c.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+          继续追加
+        </Text>
+      </Pressable>
+    </View>
   </View>;
 }

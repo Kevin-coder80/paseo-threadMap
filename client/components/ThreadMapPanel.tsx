@@ -169,6 +169,23 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
     cameraInitialized.current = true;
     setCamera(computeFocusLatestCamera(visibleCards, cardPositions, viewportSize, { rootAgentId: agentId, cardWidth: cardSize.width, cardHeight: cardSize.height }));
   }, [graph, positions, viewportSize, visibleCards]);
+  const latestCard = useMemo(() => {
+    const own = graph?.cards.filter(card => card.agentId === agentId) ?? [];
+    return own.reduce<TurnCard | undefined>((best, card) => (!best || card.displayOrder > best.displayOrder ? card : best), undefined);
+  }, [graph, agentId]);
+  function openInlineFollowUp(prefillText?: string) {
+    if (!latestCard || !graph) return;
+    if (latestCard.turnStatus !== "completed") { setLocateNotice("最后一轮仍在回复中，请稍后再追加。"); return; }
+    if (collapse.hiddenCardIds.has(latestCard.cardId)) {
+      setCollapsed(new Set());
+      persistence.queuePatch({ collapsedCardIds: [] });
+    }
+    if (prefillText) {
+      const current = drafts.getFollowUpDraft(latestCard.agentId);
+      drafts.setFollowUpDraft(latestCard.agentId, prefillText.startsWith(">") ? prefillText + current : prefillText);
+    }
+    openInlineBranch(latestCard, false);
+  }
   function openInlineBranch(card: TurnCard, explicitBranch = false, quote?: string) {
     if (card.turnStatus !== "completed" || !graph) return;
     if (inlineBranch && drafts.isSending(inlineBranch.mode === "branch" ? `branch:${inlineBranch.sourceCard.cardId}` : inlineBranch.sourceCard.agentId)) { setLocateNotice("请求正在处理，请稍候。"); return; }
@@ -222,6 +239,8 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
   const olderSession = graph?.sessions.find(s => s.agentId === agentId);
   const activeTitle = olderSession?.title || workspaceAgents.find(a => a.id === agentId)?.title || "当前会话";
   const currentCard = selected ? graph?.cards.find(card => card.cardId === selected.cardId) ?? selected : null;
+  const canFollowUp = !!latestCard && latestCard.turnStatus === "completed" && !olderSession?.isArchived;
+  const followUpDisabledReason = olderSession?.isArchived ? "当前会话已归档，无法继续追加" : latestCard && latestCard.turnStatus !== "completed" ? "最后一轮正在回复中…" : "当前会话暂无可追加节点";
   const button = (label: string, action: () => void) => <Pressable accessibilityRole="button" onPress={action} style={{ padding: 8 }}><Text style={{ color: c.accent }}>{label}</Text></Pressable>;
   return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
     {data.graph.isPending && <Text style={{ color: c.foregroundMuted, padding: 12 }}>正在加载脉络图…</Text>}
@@ -244,7 +263,7 @@ function WorkspaceView({ host, workspaceId, agentId, workspaceAgents, onSelectAg
       {(syncWarning || subscription.status === "error" || subscription.status === "closed") && <Text style={{ color: c.statusWarning, padding: 6 }}>{syncWarning || "实时同步已断开，请刷新后重试。"}</Text>}
       <View style={{ flex: 1, flexDirection: layout.compact ? "column" : "row" }}>
         {(!layout.compact || !selected) && <CanvasView inlineBranch={inlineBranch} workspaceId={workspaceId} drafts={drafts} navigation={navigation} onCloseInline={id => setInlineBranch(old => old?.sourceCard.cardId === id ? null : old)} onInlineChanged={() => { void refreshSync(); }} onInlineDrag={(dx, dy) => setInlineBranch(old => old ? { ...old, position: { x: old.position.x + dx, y: old.position.y + dy } } : old)} theme={theme} settings={prefs} cardSize={cardSize} wheelZoomMode={prefs.wheelZoomMode} rootAgentId={agentId} sessions={graph.sessions} onArchive={archiveBranch} cards={visibleCards} edges={graph.edges} positions={positions} camera={camera} viewportSize={viewportSize} collapsed={collapsed} hiddenCounts={collapse.hiddenCountByCardId} updatedParents={updatedParents} hasPendingPermission={!!olderSession?.hasPendingPermission} onOpenNative={() => navigation?.openAgent({ agentId })} selectedId={selected?.cardId} highlightedCardId={highlightedCardId} onHighlight={setHighlightedCardId} onOpenBranch={targetId => navigation?.openAgent({ agentId: targetId })} onCreateBranch={card => openInlineBranch(card)} olderSession={olderSession} olderLoading={olderSession ? data.loadingOlder[olderSession.agentId] : false} olderError={olderSession ? data.olderErrors[olderSession.agentId] : undefined} onLoadOlder={() => { if (olderSession) void data.loadOlder(olderSession); }} onSelect={card => { selection.selectCard(card.cardId); selection.setComposerTargetAgent(card.agentId); setSelected(card); setHighlightedCardId(card.cardId); }} onToggle={toggleCollapse} onCamera={updateCamera} onResize={size => setViewportSize(old => old.width === size.width && old.height === size.height ? old : size)} onDrag={(id, dx, dy) => { const old = positionsRef.current, p = old[id]; if (p) { const next = { ...old, [id]: { x: p.x + dx, y: p.y + dy } }; positionsRef.current = next; setPositions(next); } }} onDragEnd={id => { const p = positionsRef.current[id]; if (p) persistence.queuePatch({ positions: { [id]: p } }); }} onReset={resetZoom} onFit={fitView} onLocate={locate} />}
-        {selected && <View style={{ flex: 1, minWidth: 320, maxWidth: layout.compact ? undefined : 560 }}><DetailDrawer key={currentCard!.cardId} hasPendingPermission={!!olderSession?.hasPendingPermission} workspaceId={workspaceId} targetAgentId={selection.getState().composerTargetAgentId!} latestDisplayOrder={Math.max(...graph.cards.filter(card => card.agentId === currentCard!.agentId).map(card => card.displayOrder), currentCard!.displayOrder)} drafts={drafts} onAccepted={() => { void refreshSync(); }} onCreateBranch={() => openInlineBranch(currentCard!, true)} onQuoteBranch={text => openInlineBranch(currentCard!, true, text)} card={currentCard!} theme={theme} navigation={navigation} loading={data.detail.isPending} error={data.detail.error} detail={data.detail.data} retry={() => { void data.detail.refetch(); }} close={() => { selection.selectCard(null); setSelected(null); }} /></View>}
+        {selected && <View style={{ flex: 1, minWidth: 320, maxWidth: layout.compact ? undefined : 560 }}><DetailDrawer key={currentCard!.cardId} hasPendingPermission={!!olderSession?.hasPendingPermission} canFollowUp={canFollowUp} followUpDisabledReason={followUpDisabledReason} onFollowUp={openInlineFollowUp} onCreateBranch={() => openInlineBranch(currentCard!, true)} onQuoteBranch={text => openInlineBranch(currentCard!, true, text)} card={currentCard!} theme={theme} navigation={navigation} loading={data.detail.isPending} error={data.detail.error} detail={data.detail.data} retry={() => { void data.detail.refetch(); }} close={() => { selection.selectCard(null); setSelected(null); }} /></View>}
       </View>
     </>}
   </View>;

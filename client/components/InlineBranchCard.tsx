@@ -126,7 +126,7 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
   </View>;
 }
 
-function InlineFollowUpCard({ workspaceId, card, position, drafts, theme, navigation, onClose, onChanged, onHeight }: Props) {
+function InlineFollowUpCard({ workspaceId, card, position, drafts, settings, theme, navigation, onClose, onChanged, onHeight }: Props) {
   const send = useRpc(sendFollowUpRpc), c = theme.colors;
   const [text, setText] = useState(() => drafts.getFollowUpDraft(card.agentId));
   const [busy, setBusy] = useState(() => drafts.isSending(card.agentId));
@@ -144,12 +144,15 @@ function InlineFollowUpCard({ workspaceId, card, position, drafts, theme, naviga
   }
   submitRef.current = () => { void submit(); };
   const action = (label: string, onPress: () => void, disabled = false) => <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{ padding: 4 }}><Text style={{ color: disabled ? c.foregroundMuted : c.accent }}>{label}</Text></Pressable>;
-  return <View onLayout={e => onHeight(e.nativeEvent.layout.height)} {...webDataProps({ threadmapCard: INLINE_DRAG_ID })} style={{ position: "absolute", left: position.x, top: position.y, width: 320, borderStyle: "dashed", borderRadius: 12, borderWidth: 1.5, borderColor: c.accent, backgroundColor: c.surface1, padding: 10, gap: 8, ...webCardShadowStyle(false, c.border) }}>
+  const baseWords = settings?.quickWords ?? [...DEFAULT_QUICK_WORDS];
+  const mergedWords = [...baseWords, ...words.filter(w => !baseWords.includes(w))];
+  const cardWidth = settings ? cardDimensionsForSize(settings.cardSize).width : 320;
+  return <View onLayout={e => onHeight(e.nativeEvent.layout.height)} {...webDataProps({ threadmapCard: INLINE_DRAG_ID })} style={{ position: "absolute", left: position.x, top: position.y, width: cardWidth, borderStyle: "dashed", borderRadius: 12, borderWidth: 1.5, borderColor: c.accent, backgroundColor: c.surface1, padding: 10, gap: 8, ...webCardShadowStyle(false, c.border) }}>
     <View {...webDataProps({ threadmapDragHandle: INLINE_DRAG_ID })} style={{ alignItems: "center", ...webDragHandleStyle() }}><Text style={{ color: c.foregroundMuted }}>···</Text></View>
     <Text style={{ color: c.foreground, fontWeight: "600" }}><Text style={{ color: c.accent }}>●</Text> 继续追问</Text>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{[...DEFAULT_QUICK_WORDS, ...words].map(word => <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, borderColor: c.border }}>{action(word, () => drafts.setFollowUpDraft(card.agentId, appendQuickWord(drafts.getFollowUpDraft(card.agentId), word)), busy)}{words.includes(word) && action("×", () => drafts.removeQuickWord(word), busy)}</View>)}{action("+", () => setAdding(!adding), busy)}</View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>{mergedWords.map(word => <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, borderColor: c.border }}>{action(word, () => drafts.setFollowUpDraft(card.agentId, appendQuickWord(drafts.getFollowUpDraft(card.agentId), word)), busy)}{words.includes(word) && action("×", () => drafts.removeQuickWord(word), busy)}</View>)}{action("+", () => setAdding(!adding), busy)}</View>
     {adding && <View style={{ flexDirection: "row", gap: 4 }}><TextInput value={newWord} onChangeText={setNewWord} placeholder="添加常用词" placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, borderColor: c.border, borderWidth: 1, padding: 4 }} />{action("添加", () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim() || busy)}{action("取消", () => { setNewWord(""); setAdding(false); })}</View>}
-    <TextInput ref={input} multiline value={text} editable={!busy} onChangeText={value => drafts.setFollowUpDraft(card.agentId, value)} placeholder="输入下一轮追问" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, borderColor: c.border, borderWidth: 1, minHeight: 76, maxHeight: 360, padding: 8, ...webVerticalResizeStyle() }} />
+    <TextInput ref={input} autoFocus multiline value={text} editable={!busy} onChangeText={value => drafts.setFollowUpDraft(card.agentId, value)} placeholder="输入下一轮追问" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, borderColor: c.border, borderWidth: 1, minHeight: 76, maxHeight: 360, padding: 8, ...webVerticalResizeStyle() }} />
     {!!message && <View><Text style={{ color: c.statusWarning }}>{message}</Text>{navigation && action("去原生会话查看", () => navigation.openAgent({ agentId: card.agentId }))}</View>}
     <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}><Pressable accessibilityRole="button" accessibilityLabel="取消追问草稿" disabled={busy} onPress={onClose} style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center" }}><Text style={{ color: c.foreground }}>✕</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="发送追问" disabled={busy || !text.trim()} onPress={() => { void submit(); }} style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: c.accent, alignItems: "center", justifyContent: "center", opacity: busy ? 0.5 : 1 }}><Text style={{ color: c.surface0 }}>↑</Text></Pressable></View>
   </View>;
