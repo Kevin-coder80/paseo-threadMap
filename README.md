@@ -44,11 +44,11 @@ Paseo 桌面端会话画布插件 · 脉络总览、流式对照、末节点追�
 > 需要 **Paseo `>= 0.18.2`**（推荐 `0.19.1+`），交互画布运行于 Paseo 桌面端。
 
 ```bash
-# 从本地目录安装
-paseo plugin add /path/to/paseo-threadMap
+# 推荐：直接从 GitHub 仓库安装
+paseo plugin add https://github.com/Kevin-coder80/paseo-threadMap
 
-# 从 Git 仓库安装
-paseo plugin add <repository-url>
+# 本地开发调试（在项目根目录执行）
+paseo plugin add .
 ```
 
 ---

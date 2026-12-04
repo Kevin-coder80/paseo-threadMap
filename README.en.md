@@ -44,11 +44,11 @@ A visual thread-map canvas plugin for Paseo Desktop · Overview, side-by-side st
 > Requires **Paseo `>= 0.18.2`** (`0.19.1+` recommended). The interactive canvas runs on Paseo Desktop.
 
 ```bash
-# Install from a local directory
-paseo plugin add /path/to/paseo-threadMap
+# Recommended: install directly from GitHub
+paseo plugin add https://github.com/Kevin-coder80/paseo-threadMap
 
-# Install from a Git repository
-paseo plugin add <repository-url>
+# Local development (run inside the cloned repository root)
+paseo plugin add .
 ```
 
 ---
