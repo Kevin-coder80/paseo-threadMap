@@ -113,9 +113,21 @@ test('wholeTurns unsupported fallback and abort',async()=>{
  } finally {await rm(root,{recursive:true,force:true});}
 });
 test('detail text, deduplicated tools, bounded output, rich blocks and epoch mismatch',async()=>{
- const m=mock(); m.pages.a=[entry(1,'user_message',{text:'question',images:[{}]},'t'),entry(2,'tool_call',{callId:'call',name:'shell',status:'running',detail:{type:'shell',command:'pwd'}},'t'),entry(3,'tool_call',{callId:'call',name:'shell',status:'completed',detail:{type:'shell',command:'pwd',output:'x'.repeat(9000)}},'t'),entry(4,'plugin',{kind:'gen-ui'},'t'),entry(5,'compaction',{},'t'),entry(6,'todo',{items:[]},'t'),entry(7,'assistant_message',{text:'answer'},'t')];
- const input={workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:7}; const result=await getTurnDetail(input,m.ctx,{cache:new DetailCache()}); assert.equal(result.userContent,'question');assert.equal(result.assistantContent,'answer');assert.equal(result.tools.length,1);assert.equal(result.tools[0].truncated,true);assert.equal(result.tools[0].outputSummary.length,8192);assert.deepEqual(result.richBlocks.map(b=>b.kind),['images','plugin','compaction','todo']);
+ const m=mock(); m.pages.a=[entry(1,'user_message',{text:'question',images:[{}]},'t'),entry(2,'tool_call',{callId:'call',name:'shell',status:'running',detail:{type:'shell',command:'pwd'}},'t'),entry(3,'tool_call',{callId:'call',name:'shell',status:'completed',detail:{type:'shell',command:'pwd',output:'x'.repeat(9000)}},'t'),entry(4,'plugin',{kind:'gen-ui'},'t'),entry(5,'compaction',{},'t'),entry(6,'compaction',{},'t'),entry(7,'todo',{items:[]},'t'),entry(8,'assistant_message',{text:'answer'},'t')];
+ const input={workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:8}; const result=await getTurnDetail(input,m.ctx,{cache:new DetailCache()}); assert.equal(result.userContent,'question');assert.equal(result.assistantContent,'answer');assert.equal(result.tools.length,1);assert.equal(result.tools[0].truncated,true);assert.equal(result.tools[0].outputSummary.length,8192);assert.deepEqual(result.richBlocks.map(b=>b.kind),['images','plugin','compaction','todo']);
  const mismatch=await getTurnDetail({...input,epoch:'old'},m.ctx,{cache:new DetailCache()});assert.equal(mismatch.isPartial,true);assert.match(mismatch.unavailableReason,/版本/);
+});
+test('detail reconstructs genui-text and genui-block plugin items into assistantContent',async()=>{
+ const m=mock();
+ m.pages.a=[
+  entry(1,'user_message',{text:'看报表'},'t'),
+  {seqStart:2,seqEnd:2,turnId:'t',item:{type:'plugin',kind:'genui-text',version:1,data:{text:'结果如下：',phase:'complete'}}},
+  {seqStart:3,seqEnd:3,turnId:'t',item:{type:'plugin',kind:'genui-block',version:1,data:{language:'ui',code:'Card("汇总",[Metric("总数","42")])',complete:true}}},
+ ];
+ const result=await getTurnDetail({workspaceId:'w',agentId:'a',cardId:'id',epoch:'epoch-1',seqStart:1,seqEnd:3},m.ctx,{cache:new DetailCache()});
+ assert.equal(result.assistantContent,'结果如下：\n```ui\nCard("汇总",[Metric("总数","42")])\n```');
+ assert.equal(result.hasGenUiPlugin,true);
+ assert.deepEqual(result.richBlocks,[]);
 });
 test('detail separates inherited badge from clean user question',async()=>{
  const m=mock(); m.pages.a=[entry(1,'user_message',{text:'> 📎 已继承前 2 轮对话上下文\n\n你好'},'t'),entry(2,'assistant_message',{text:'回答'},'t')];

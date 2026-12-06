@@ -116,7 +116,14 @@ export function projectTimeline(options: ProjectTimelineOptions): { cards: TurnC
     const statuses = [...calls.values(), ...anonymous];
     const toolStatus: ToolStatus = sessionCanStream && statuses.includes("running") ? "running" : statuses.includes("failed") ? "failed" : "idle";
     const userText = group.filter(e => e.item.type === "user_message").map(e => extractDisplayUserText(e.item.text ?? "")).join("\n");
-    const assistantText = group.filter(e => e.item.type === "assistant_message").map(e => e.item.text ?? "").join("\n");
+    const assistantText = group.map(e => {
+      if (e.item.type === "assistant_message") return e.item.text ?? "";
+      if (e.item.type === "plugin" && e.item.kind === "genui-text" && e.item.data && typeof e.item.data === "object") {
+        const text = (e.item.data as Record<string, unknown>).text;
+        return typeof text === "string" ? text : "";
+      }
+      return "";
+    }).filter(Boolean).join("\n");
     const userPreview = withinBytes(preview(userText, 240), 2048);
     const assistantPreview = withinBytes(previewMarkdown(assistantText, 420), 2048 - Buffer.byteLength(userPreview, "utf8"));
     const explicitStatus = options.turnStatuses?.get(cardId);

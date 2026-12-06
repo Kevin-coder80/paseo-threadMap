@@ -6,7 +6,7 @@ import type { SessionGroup, TurnCard, ToolDetailItem, RichBlockSummary, Workspac
 import { ClientDetailCache, WorkspaceGuard } from "../state/workspaceGuard";
 import { mergeOlderGraph } from "../state/mergeOlderGraph";
 
-type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; isPartial: boolean; unavailableReason?: string };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; hasGenUiPlugin?: boolean; isPartial: boolean; unavailableReason?: string };
 let instanceCounter = 0;
 
 export function useGraphData(hostId: string, workspaceId: string, agentId: string, selected: TurnCard | null) {

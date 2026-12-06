@@ -2,6 +2,7 @@
   "id": "paseo-threadmap",
   "name": "Paseo ThreadMap",
   "description": "以会话脉络图查看轮次、分支和实时状态，并跳转至原生会话。",
+  "icon": "assets/icon.png",
 
   "media": [
     "assets/canvas-overview.png"

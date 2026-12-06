@@ -7,11 +7,13 @@ export const CardFontSizeSchema = z.enum(["sm", "md", "lg", "xl"]);
 export const CardSizePresetSchema = z.enum(["compact", "standard", "large"]);
 export const WheelZoomModeSchema = z.enum(["modifier", "direct"]);
 export const DefaultHandoffScopeSchema = z.enum(["full_until_turn", "recent_k_turns"]);
+export const GenUiRenderModeSchema = z.enum(["auto", "always", "markdown"]);
 
 export const ThreadMapSettingsSchema = z.object({
   fontSize: CardFontSizeSchema.default("md"),
   cardSize: CardSizePresetSchema.default("standard"),
   wheelZoomMode: WheelZoomModeSchema.default("modifier"),
+  genUiRenderMode: GenUiRenderModeSchema.default("auto"),
   defaultHandoffScope: DefaultHandoffScopeSchema.default("full_until_turn"),
   defaultRecentTurnCount: z.number().int().min(1).max(50).default(3),
   quickWords: z.array(z.string().trim().min(1).max(24)).max(16).default([...DEFAULT_QUICK_WORDS]),

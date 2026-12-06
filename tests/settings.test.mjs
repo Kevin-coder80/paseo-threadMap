@@ -24,6 +24,7 @@ test('settings schema provides safe defaults and validates bounds', () => {
   assert.equal(DEFAULT_THREADMAP_SETTINGS.fontSize, 'md');
   assert.equal(DEFAULT_THREADMAP_SETTINGS.cardSize, 'standard');
   assert.equal(DEFAULT_THREADMAP_SETTINGS.wheelZoomMode, 'modifier');
+  assert.equal(DEFAULT_THREADMAP_SETTINGS.genUiRenderMode, 'auto');
   assert.equal(DEFAULT_THREADMAP_SETTINGS.defaultHandoffScope, 'full_until_turn');
   assert.equal(DEFAULT_THREADMAP_SETTINGS.defaultRecentTurnCount, 3);
   assert.equal(ThreadMapSettingsSchema.safeParse({ defaultRecentTurnCount: 0 }).success, false);

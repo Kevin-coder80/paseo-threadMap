@@ -3,6 +3,7 @@ import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
 import type { TurnCard, ToolDetailItem, RichBlockSummary, TurnImageItem } from "../../shared/models";
+import type { ThreadMapSettings } from "../../shared/settings";
 import { InlineUiRenderer } from "./InlineUiRenderer";
 import { getActiveSelectionText, hasActiveTextSelection, observeTextSelection, preserveSelectionOnPress } from "../web";
 import { formatQuote } from "../state/branchFlow";
@@ -10,8 +11,8 @@ import { releaseProtectedDetail, updateProtectedDetail } from "../state/liveSync
 import { splitDetailSegments } from "../state/inlineUiParser";
 import { sanitizeDetailMarkdown } from "../state/markdownPreview";
 
-type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; isPartial: boolean; unavailableReason?: string };
-type Props = { canFollowUp: boolean; followUpDisabledReason?: string; onFollowUp(prefillText?: string): void; onCreateBranch(): void; onQuoteBranch(text: string): void; card: TurnCard; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; loading: boolean; error: unknown; detail?: Detail; hasPendingPermission?: boolean; retry(): void; close(): void };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; hasGenUiPlugin?: boolean; isPartial: boolean; unavailableReason?: string };
+type Props = { canFollowUp: boolean; followUpDisabledReason?: string; genUiRenderMode?: ThreadMapSettings["genUiRenderMode"]; onFollowUp(prefillText?: string): void; onCreateBranch(): void; onQuoteBranch(text: string): void; card: TurnCard; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; loading: boolean; error: unknown; detail?: Detail; hasPendingPermission?: boolean; retry(): void; close(): void };
 
 function ImageGallery({ items, theme }: { items: TurnImageItem[]; theme: PluginWorkspacePanelProps["theme"] }) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -32,7 +33,7 @@ function ImageGallery({ items, theme }: { items: TurnImageItem[]; theme: PluginW
   </View>;
 }
 
-export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, onCreateBranch, onQuoteBranch, card, theme, navigation, loading, error, detail: incomingDetail, hasPendingPermission, retry, close }: Props) {
+export function DetailDrawer({ canFollowUp, followUpDisabledReason, genUiRenderMode = "auto", onFollowUp, onCreateBranch, onQuoteBranch, card, theme, navigation, loading, error, detail: incomingDetail, hasPendingPermission, retry, close }: Props) {
   const container = useRef<View>(null), content = useRef<View>(null), selectionToolbar = useRef<View>(null);
   const [selectedText, setSelectedText] = useState("");
   const [protectedDetail, setProtectedDetail] = useState({ shown: incomingDetail, pending: undefined as Detail | undefined });
@@ -44,7 +45,9 @@ export function DetailDrawer({ canFollowUp, followUpDisabledReason, onFollowUp, 
   const userImages = (detail?.images ?? []).filter(img => img.source === "user");
   const assistantImages = (detail?.images ?? []).filter(img => img.source === "assistant");
   const userMarkdown = detail ? sanitizeDetailMarkdown(detail.userContent || "", false) : "";
-  const assistantSegments = detail ? splitDetailSegments(detail.assistantContent || "", assistantImages.length > 0) : [];
+  const renderGenUi = genUiRenderMode === "always" || (genUiRenderMode === "auto" && !!detail?.hasGenUiPlugin);
+  const rawAssistant = detail ? sanitizeDetailMarkdown(detail.assistantContent || "", assistantImages.length > 0) : "";
+  const assistantSegments = detail ? (renderGenUi ? splitDetailSegments(detail.assistantContent || "", assistantImages.length > 0) : rawAssistant ? [{ kind: "markdown" as const, text: rawAssistant }] : []) : [];
   const c = theme.colors;
   const openNative = () => navigation?.openAgent({ agentId: card.agentId });
   const pill = (label: string, action: () => void, opts?: { disabled?: boolean; accent?: boolean; warn?: boolean }) => (

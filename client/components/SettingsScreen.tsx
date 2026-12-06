@@ -32,6 +32,12 @@ const HANDOFF_OPTIONS: Array<{ value: ThreadMapSettings["defaultHandoffScope"]; 
   { value: "recent_k_turns", label: "最近 K 轮" },
 ];
 
+const GENUI_OPTIONS: Array<{ value: ThreadMapSettings["genUiRenderMode"]; label: string; hint: string }> = [
+  { value: "auto", label: "自动检测", hint: "装了 Gen-UI 就渲染卡片（默认）" },
+  { value: "always", label: "始终渲染卡片", hint: "图表与交互应用仍提示去原窗口" },
+  { value: "markdown", label: "原始 Markdown", hint: "按纯文本代码块展示" },
+];
+
 export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(threadMapSettings);
   const c = theme.colors;
@@ -161,6 +167,14 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
         "卡片正文区滚轮始终优先滚动文字，这里控制空白画布区域的滚轮行为。",
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {WHEEL_OPTIONS.map(opt => chip(opt.label, values.wheelZoomMode === opt.value, () => { void patch({ wheelZoomMode: opt.value }); }, opt.hint))}
+        </View>,
+      )}
+
+      {section(
+        "详情抽屉 Gen-UI 渲染模式",
+        "控制抽屉详情页如何展示 ```ui / ```app 交互块：默认自动匹配原窗口效果。",
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {GENUI_OPTIONS.map(opt => chip(opt.label, values.genUiRenderMode === opt.value, () => { void patch({ genUiRenderMode: opt.value }); }, opt.hint))}
         </View>,
       )}
 

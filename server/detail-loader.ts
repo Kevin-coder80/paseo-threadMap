@@ -9,7 +9,7 @@ import { extractDisplayUserText, extractInheritedBadge } from "./projector.js";
 import { inheritedContextSummary } from "../shared/inherited-context.js";
 
 type Input = { workspaceId: string; agentId: string; cardId: string; epoch: string; seqStart: number; seqEnd: number };
-type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; isPartial: boolean; unavailableReason?: string };
+type Detail = { userContent: string; assistantContent: string; tools: ToolDetailItem[]; richBlocks: RichBlockSummary[]; images?: TurnImageItem[]; hasGenUiPlugin?: boolean; isPartial: boolean; unavailableReason?: string };
 const MAX_DETAIL_IMAGES = 8;
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
@@ -129,6 +129,7 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
   const images: TurnImageItem[] = [];
   const seenImageKeys = new Set<string>();
   const pendingAssistantCandidates: Array<{ src: string; alt?: string }> = [];
+  let hasGenUiPlugin = false;
   for (const entry of entries) {
     const item = entry.item;
     if (item.type === "user_message") {
@@ -156,8 +157,21 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
       assistants.push(item.text);
       pendingAssistantCandidates.push(...extractAssistantImageCandidates(item.text));
     }
-    else if (item.type === "plugin") { const badge = inheritedContextSummary(item); if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge }); else richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` }); }
-    else if (item.type === "compaction") richBlocks.push({ kind: "compaction", summary: "上下文压缩记录，请在原生会话查看" });
+    else if (item.type === "plugin") {
+      const badge = inheritedContextSummary(item);
+      const data = item.data && typeof item.data === "object" ? item.data as Record<string, unknown> : null;
+      if (badge) richBlocks.unshift({ kind: "inherited_context", summary: badge });
+      else if (item.kind === "genui-text" && typeof data?.text === "string") {
+        hasGenUiPlugin = true;
+        assistants.push(data.text);
+        pendingAssistantCandidates.push(...extractAssistantImageCandidates(data.text));
+      } else if (item.kind === "genui-block" && typeof data?.code === "string") {
+        hasGenUiPlugin = true;
+        const lang = data.language === "app" ? "app" : "ui";
+        assistants.push(`\`\`\`${lang}\n${data.code}\n\`\`\``);
+      } else richBlocks.push({ kind: "plugin", summary: `插件内容：${item.kind}，请在原生会话查看` });
+    }
+    else if (item.type === "compaction" && !richBlocks.some(b => b.kind === "compaction")) richBlocks.push({ kind: "compaction", summary: "上下文压缩记录，请在原生会话查看" });
     else if (item.type === "todo") richBlocks.push({ kind: "todo", summary: `任务列表：${item.items.length} 项，请在原生会话查看` });
     else if (item.type === "tool_call") {
       const id = item.callId || `anonymous:${anonymous++}`; const previous = tools.get(id);
@@ -184,6 +198,6 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
       images.push({ id: `assistant-img-${images.length}`, source: "assistant", uri, alt: candidate.alt });
     }
   }
-  const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, ...(images.length ? { images } : {}), isPartial: false };
+  const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, ...(images.length ? { images } : {}), ...(hasGenUiPlugin ? { hasGenUiPlugin: true } : {}), isPartial: false };
   if (cache.version(input.workspaceId) === version) cache.set(key, input.workspaceId, result); return result;
 }
