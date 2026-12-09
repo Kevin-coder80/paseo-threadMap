@@ -53,13 +53,6 @@ function extractAssistantImageCandidates(text: string): Array<{ src: string; alt
   return candidates;
 }
 
-function extractImagePathsFromText(text: string): string[] {
-  const found: string[] = [];
-  for (const m of text.matchAll(/(?:file:\/\/)?\/[^\s"'`<>()[\]{},;]+\.(?:png|jpe?g|gif|webp|bmp)\b/gi)) {
-    if (m[0]) found.push(m[0]);
-  }
-  return found;
-}
 export class DetailCache {
   private entries = new Map<string, { workspaceId: string; value: Detail; size: number }>();
   private bytes = 0;
@@ -179,7 +172,6 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
       const output = detail.output ?? detail.result ?? (detail.type === "read" ? detail.content : undefined) ?? item.error;
       const inputValue = detail.input ?? (detail.type === "shell" ? detail.command : detail.type === "search" ? detail.query : detail.type === "fetch" ? detail.url : detail.type === "write" ? detail.content : detail.type === "read" || detail.type === "edit" ? detail.filePath : undefined);
       const a = limited(inputValue), b = limited(output);
-      if (b.text) for (const path of extractImagePathsFromText(b.text)) pendingAssistantCandidates.push({ src: path });
       tools.set(id, { callId: item.callId || null, name: item.name || previous?.name || "工具", status: item.status === "running" ? "running" : item.status === "failed" ? "failed" : "idle", inputSummary: a.text ?? previous?.inputSummary ?? null, outputSummary: b.text ?? previous?.outputSummary ?? null, truncated: a.truncated || b.truncated || !!previous?.truncated || detail.truncated === true });
     }
   }
@@ -187,16 +179,9 @@ export async function getTurnDetail(input: Input, ctx: PluginHandlerContext, dep
     if (images.length >= MAX_DETAIL_IMAGES) break;
     const key = `assistant:${candidate.src}`;
     if (seenImageKeys.has(key)) continue;
-    let uri: string | null = null;
-    if (/^https?:\/\//i.test(candidate.src) || /^data:image\//i.test(candidate.src)) {
-      uri = candidate.src;
-    } else {
-      uri = await loadLocalImageDataUri(candidate.src);
-    }
-    if (uri) {
-      seenImageKeys.add(key);
-      images.push({ id: `assistant-img-${images.length}`, source: "assistant", uri, alt: candidate.alt });
-    }
+    if (!/^https?:\/\//i.test(candidate.src) && !/^data:image\//i.test(candidate.src)) continue;
+    seenImageKeys.add(key);
+    images.push({ id: `assistant-img-${images.length}`, source: "assistant", uri: candidate.src, alt: candidate.alt });
   }
   const result: Detail = { userContent: users.join("\n"), assistantContent: assistants.join("\n"), tools: [...tools.values()], richBlocks, ...(images.length ? { images } : {}), ...(hasGenUiPlugin ? { hasGenUiPlugin: true } : {}), isPartial: false };
   if (cache.version(input.workspaceId) === version) cache.set(key, input.workspaceId, result); return result;

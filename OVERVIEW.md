@@ -28,7 +28,7 @@ Open **Settings** from the canvas toolbar or Paseo plugin settings to configure:
 
 ## Data, permissions, and known limits
 
-ThreadMap reads sessions, timelines, and provider catalogs from your local Paseo host. It stores canvas layout positions, collapsed card IDs, camera state, branch lineage, and pending branch operation records locally under `~/.paseo/plugin-data/paseo-threadmap/`. It does not send data to any external server.
+ThreadMap reads sessions, timelines, and provider catalogs from your local Paseo host. It stores canvas layout positions, collapsed card IDs, camera state, branch lineage, and pending branch operation records locally under `~/.paseo/plugin-data/paseo-threadmap/`. When you create a branch, ThreadMap sends the selected conversation history (either full history up to that turn or the most recent K turns) to the target provider and model you chose for the new session. ThreadMap itself does not send data to any other third-party service.
 
 - Branching creates a new session with structured handoff context rather than a provider-native fork.
 - Opening a native session jumps to the session tab; Paseo does not expose a public turn-level scroll anchor.
