@@ -1,7 +1,13 @@
 {
   "id": "paseo-threadmap",
   "name": "Paseo ThreadMap",
-  "description": "以会话脉络图查看轮次、分支和实时状态，并跳转至原生会话。",
+  "description": "Visual thread-map canvas for Paseo Desktop to inspect turns, read streaming details, follow up, and branch conversations across providers and models.",
+  "translations": {
+    "zh-CN": {
+      "name": "Paseo ThreadMap（脉络图）",
+      "description": "以可视化会话脉络图查看轮次、流式详情、继续追问与跨模型上下文分支，并随时跳转至原生会话。"
+    }
+  },
   "icon": "assets/icon.png",
 
   "media": [

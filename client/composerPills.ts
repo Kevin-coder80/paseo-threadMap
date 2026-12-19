@@ -1,4 +1,4 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginText } from "@getpaseo/plugin/client";
 import { THREADMAP_ICON } from "../shared/icon.js";
 import { setActiveThreadMapAgent } from "./state/activeAgentStore.js";
 
@@ -6,7 +6,7 @@ type Agent = { id: string; workspaceId?: string | null; archivedAt?: string | nu
 type Update = { kind: "upsert"; agent: Agent } | { kind: "remove"; agentId: string };
 
 /** Own the directory subscription and the pill registrations as one lifetime. */
-export function registerComposerPills(client: PluginClientContext): () => void {
+export function registerComposerPills(client: PluginClientContext, pillTitle: PluginText = "ThreadMap"): () => void {
   const pills = new Map<string, { workspaceId: string; remove(): void }>();
   let stopped = false, scanning = true, rescanRequested = false;
   let queued: Update[] = [];
@@ -21,7 +21,7 @@ export function registerComposerPills(client: PluginClientContext): () => void {
     if (pills.get(id)?.workspaceId === workspaceId) return;
     remove(id);
     const registration = client.addComposerPill({ id: "open-threadmap", workspaceId, agentId: id, button: {
-      title: "脉络图", label: "脉络图", icon: THREADMAP_ICON,
+      title: pillTitle, label: pillTitle, icon: THREADMAP_ICON,
       behavior: { kind: "action", onPress() { setActiveThreadMapAgent(workspaceId, id); client.openPanel("threadmap", { workspaceId }); } },
     } });
     pills.set(id, { workspaceId, remove: () => registration.remove() });

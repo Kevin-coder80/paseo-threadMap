@@ -12,7 +12,7 @@ export const GenUiRenderModeSchema = z.enum(["auto", "always", "markdown"]);
 export const ThreadMapSettingsSchema = z.object({
   fontSize: CardFontSizeSchema.default("md"),
   cardSize: CardSizePresetSchema.default("standard"),
-  wheelZoomMode: WheelZoomModeSchema.default("modifier"),
+  wheelZoomMode: WheelZoomModeSchema.default("direct"),
   genUiRenderMode: GenUiRenderModeSchema.default("auto"),
   defaultHandoffScope: DefaultHandoffScopeSchema.default("full_until_turn"),
   defaultRecentTurnCount: z.number().int().min(1).max(50).default(3),

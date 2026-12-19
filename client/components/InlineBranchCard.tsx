@@ -13,6 +13,7 @@ import type { BranchDraft, BranchPreview, BranchResult } from "../state/branchFl
 import { bindComposerSubmit, webCardShadowStyle, webDataProps, webDragHandleStyle, webVerticalResizeStyle } from "../web";
 import type { InlineMode } from "../state/canvasMath";
 import { sendInlineFollowUp } from "../state/inlineFollowUp";
+import { useThreadMapT } from "../i18n";
 
 type Props = { mode: InlineMode; workspaceId: string; card: TurnCard; session?: SessionGroup; position: CardPosition; drafts: DraftStore; settings?: ThreadMapSettings; theme: PluginWorkspacePanelProps["theme"]; navigation: PluginWorkspacePanelProps["navigation"]; onClose(): void; onChanged(): void; onHeight(height: number): void };
 type Model = NonNullable<Awaited<ReturnType<ReturnType<typeof usePaseo>["providers"]["listModels"]>>["models"]>[number];
@@ -25,6 +26,7 @@ export function InlineBranchCard(props: Props) {
   return props.mode === "followup" ? <InlineFollowUpCard {...props} /> : <InlineContextBranchCard {...props} />;
 }
 function InlineContextBranchCard({ workspaceId, card, session, position, drafts, settings, theme, navigation, onClose, onChanged, onHeight }: Props) {
+  const { t } = useThreadMapT();
   const paseo = usePaseo(), previewRpc = useRpc(previewBranchRpc), createRpc = useRpc(createBranchRpc), recoverRpc = useRpc(recoverBranchRpc), c = theme.colors;
   const [draft, setDraft] = useState(() => {
     const existing = drafts.getBranchOptions(card.cardId);
@@ -134,8 +136,8 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
   const baseWords = settings?.quickWords ?? [...DEFAULT_QUICK_WORDS];
   const mergedWords = [...baseWords, ...words.filter(w => !baseWords.includes(w))];
   const cardWidth = Math.max(settings ? cardDimensionsForSize(settings.cardSize).width : 320, 340);
-  const currentModelLabel = models.find(m => m.id === draft.model)?.label || draft.model || "选择模型";
-  const currentScopeLabel = draft.scope === "full_until_turn" ? "完整历史" : `最近 ${draft.recentTurnCount} 轮`;
+  const currentModelLabel = models.find(m => m.id === draft.model)?.label || draft.model || t("selectModel");
+  const currentScopeLabel = draft.scope === "full_until_turn" ? t("fullHistory") : t("recentTurns", { count: draft.recentTurnCount });
   const thinkingOptions = models.find(m => m.id === draft.model)?.thinkingOptions ?? [];
   const canSend = !locked && !!draft.prompt.trim() && !!draft.provider && !!draft.model;
   return <View onLayout={e => onHeight(e.nativeEvent.layout.height)} {...webDataProps({ threadmapCard: INLINE_DRAG_ID })} style={{ position: "absolute", left: position.x, top: position.y, width: cardWidth, borderStyle: "dashed", borderRadius: 14, borderWidth: 1.5, borderColor: c.accent, backgroundColor: c.surface1, padding: 12, gap: 10, ...webCardShadowStyle(false, c.border) }}>
@@ -145,13 +147,13 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
-        <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "700" }}>新的分支</Text>
+        <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "700" }}>{t("newBranch")}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="取消分支草稿" disabled={busy} onPress={onClose} style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: busy ? 0.4 : 1 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("cancelBranchDraft")} disabled={busy} onPress={onClose} style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: busy ? 0.4 : 1 }}>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>✕</Text>
       </Pressable>
     </View>
-    <TextInput ref={input} autoFocus multiline value={draft.prompt} editable={!locked} onChangeText={prompt => update({ prompt })} placeholder="输入这个分支的新问题…" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 10, fontSize: 13, lineHeight: 19, minHeight: 80, maxHeight: 260, padding: 10, ...webVerticalResizeStyle() }} />
+    <TextInput ref={input} autoFocus multiline value={draft.prompt} editable={!locked} onChangeText={prompt => update({ prompt })} placeholder={t("branchPromptPlaceholder")} placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 10, fontSize: 13, lineHeight: 19, minHeight: 80, maxHeight: 260, padding: 10, ...webVerticalResizeStyle() }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
       {mergedWords.map(word => (
         <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
@@ -166,14 +168,14 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
         </View>
       ))}
       <Pressable accessibilityRole="button" disabled={locked} onPress={() => setAdding(!adding)} style={{ borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>+ 常用词</Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>{t("addQuickWord")}</Text>
       </Pressable>
     </View>
     {adding && (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <TextInput value={newWord} onChangeText={setNewWord} placeholder="输入新常用词" placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, fontSize: 12, paddingHorizontal: 8, paddingVertical: 5 }} />
-        {linkAction("添加", () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim())}
-        {linkAction("取消", () => { setNewWord(""); setAdding(false); })}
+        <TextInput value={newWord} onChangeText={setNewWord} placeholder={t("newQuickWordPlaceholder")} placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, fontSize: 12, paddingHorizontal: 8, paddingVertical: 5 }} />
+        {linkAction(t("add"), () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim())}
+        {linkAction(t("cancel"), () => { setNewWord(""); setAdding(false); })}
       </View>
     )}
     <Pressable accessibilityRole="button" onPress={() => setExpanded(!expanded)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, backgroundColor: c.surface0, borderWidth: 1, borderColor: expanded ? c.accent : c.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 }}>
@@ -181,18 +183,18 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
         <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, fontWeight: "600" }}>{currentModelLabel}</Text>
         <Text numberOfLines={1} style={{ flexShrink: 0, color: c.foregroundMuted, fontSize: 11.5 }}>· {currentScopeLabel}</Text>
       </View>
-      <Text style={{ color: c.foregroundMuted, fontSize: 11.5, flexShrink: 0 }}>{expanded ? "收起 ▴" : "配置 ▾"}</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11.5, flexShrink: 0 }}>{expanded ? t("configClose") : t("configOpen")}</Text>
     </Pressable>
     {expanded && (
       <View style={{ backgroundColor: c.surface0, borderRadius: 10, borderWidth: 1, borderColor: c.border, padding: 10, gap: 10 }}>
         <View style={{ gap: 5 }}>
-          <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>Provider</Text>
+          <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("provider")}</Text>
           {choices(providers.map(id => ({ id, label: id })), draft.provider, provider => update({ provider, model: "", modeId: "", thinkingOptionId: "" }))}
         </View>
         <View style={{ gap: 5 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>模型</Text>
-            <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{verifiedCombination(draft.provider, draft.model) ? "已验证" : "未验证组合"}</Text>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("model")}</Text>
+            <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{verifiedCombination(draft.provider, draft.model) ? t("verified") : t("unverifiedCombo")}</Text>
           </View>
           <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
             <ScrollView nestedScrollEnabled {...webDataProps({ threadmapScroll: "true" })} style={{ maxHeight: 148 }} contentContainerStyle={{ padding: 4, gap: 2 }}>
@@ -210,20 +212,20 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
         </View>
         {!!modes.length && (
           <View style={{ gap: 5 }}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>模式</Text>
-            {choices([{ id: "", label: "默认" }, ...modes.map(m => ({ id: m.id, label: m.label }))], draft.modeId, modeId => update({ modeId }))}
+            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("mode")}</Text>
+            {choices([{ id: "", label: t("defaultOption") }, ...modes.map(m => ({ id: m.id, label: m.label }))], draft.modeId, modeId => update({ modeId }))}
           </View>
         )}
         {!!thinkingOptions.length && (
           <View style={{ gap: 5 }}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>思考深度</Text>
-            {choices([{ id: "", label: "默认" }, ...thinkingOptions.map(x => ({ id: x.id, label: x.label }))], draft.thinkingOptionId, thinkingOptionId => update({ thinkingOptionId }))}
+            <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("thinkingDepth")}</Text>
+            {choices([{ id: "", label: t("defaultOption") }, ...thinkingOptions.map(x => ({ id: x.id, label: x.label }))], draft.thinkingOptionId, thinkingOptionId => update({ thinkingOptionId }))}
           </View>
         )}
         <View style={{ gap: 6 }}>
-          <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>交接范围</Text>
+          <Text style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "600" }}>{t("handoffScope")}</Text>
           <View style={{ flexDirection: "row", backgroundColor: c.surface1, borderRadius: 8, borderWidth: 1, borderColor: c.border, padding: 2, gap: 2 }}>
-            {([["full_until_turn", "完整历史"], ["recent_k_turns", "最近 K 轮"]] as const).map(([id, label]) => {
+            {([["full_until_turn", t("fullHistory")], ["recent_k_turns", t("recentKTurns")]] as const).map(([id, label]) => {
               const active = draft.scope === id;
               return (
                 <Pressable key={id} accessibilityRole="button" disabled={locked} onPress={() => update({ scope: id })} style={{ flex: 1, alignItems: "center", paddingVertical: 5, borderRadius: 6, backgroundColor: active ? c.accent : "transparent" }}>
@@ -234,27 +236,28 @@ function InlineContextBranchCard({ workspaceId, card, session, position, drafts,
           </View>
           {draft.scope === "recent_k_turns" && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>携带最近</Text>
-              <TextInput accessibilityLabel="最近轮数" keyboardType="number-pad" editable={!locked} value={recentText} onChangeText={value => { if (!/^\d*$/.test(value)) return; setRecentText(value); const count = parseRecentTurnCount(value); if (count !== null) update({ recentTurnCount: count }); }} onBlur={() => setRecentText(String(drafts.getBranchOptions(card.cardId).recentTurnCount))} style={{ width: 56, color: c.foreground, backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 6, fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, textAlign: "center" }} />
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>轮对话</Text>
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{t("carryRecentPrefix")}</Text>
+              <TextInput accessibilityLabel={t("recentKTurns")} keyboardType="number-pad" editable={!locked} value={recentText} onChangeText={value => { if (!/^\d*$/.test(value)) return; setRecentText(value); const count = parseRecentTurnCount(value); if (count !== null) update({ recentTurnCount: count }); }} onBlur={() => setRecentText(String(drafts.getBranchOptions(card.cardId).recentTurnCount))} style={{ width: 56, color: c.foreground, backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 6, fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, textAlign: "center" }} />
+              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{t("carryRecentSuffix")}</Text>
             </View>
           )}
         </View>
       </View>
     )}
-    {preview && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}>{!!preview.sharedCwdWarning && <Text style={{ color: c.statusWarning, fontSize: 12 }}>{preview.sharedCwdWarning}</Text>}{!!preview.blockedReason && <Text style={{ color: preview.budget.exceedsLimit ? c.statusWarning : c.statusDanger, fontSize: 12 }}>{preview.blockedReason}</Text>}{preview.targetSupportStatus === "unavailable" && <Text style={{ color: c.statusDanger, fontSize: 12 }}>目标模型不可用</Text>}{preview.budget.exceedsLimit && <View style={{ gap: 4 }}><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: draft.confirmed }} onPress={() => { const current = drafts.getBranchOptions(card.cardId); if (!current.operationId && !drafts.isSending(`branch:${card.cardId}`)) drafts.setBranchOptions(card.cardId, { ...current, confirmed: !current.confirmed }); }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>{draft.confirmed ? "☑" : "☐"} 超出预算，确认继续发送</Text></Pressable>{linkAction("改用最近 5 轮", () => update({ scope: "recent_k_turns", recentTurnCount: 5 }))}</View>}</View>}
+    {preview && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}>{!!preview.sharedCwdWarning && <Text style={{ color: c.statusWarning, fontSize: 12 }}>{preview.sharedCwdWarning}</Text>}{!!preview.blockedReason && <Text style={{ color: preview.budget.exceedsLimit ? c.statusWarning : c.statusDanger, fontSize: 12 }}>{preview.blockedReason}</Text>}{preview.targetSupportStatus === "unavailable" && <Text style={{ color: c.statusDanger, fontSize: 12 }}>{t("targetModelUnavailable")}</Text>}{preview.budget.exceedsLimit && <View style={{ gap: 4 }}><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: draft.confirmed }} onPress={() => { const current = drafts.getBranchOptions(card.cardId); if (!current.operationId && !drafts.isSending(`branch:${card.cardId}`)) drafts.setBranchOptions(card.cardId, { ...current, confirmed: !current.confirmed }); }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>{draft.confirmed ? "☑" : "☐"} {t("confirmOverflow")}</Text></Pressable>{linkAction(t("switchRecent5"), () => update({ scope: "recent_k_turns", recentTurnCount: 5 }))}</View>}</View>}
     {!!message && <Text style={{ color: c.statusDanger, fontSize: 12 }}>{message}</Text>}
-    {shown && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>阶段：{shown.phase}</Text>{!!shown.errorMessage && <Text style={{ color: c.statusWarning, fontSize: 12 }}>{shown.errorMessage}</Text>}{linkAction("去原生会话核对", () => navigation?.openAgent({ agentId: shown.newAgentId ?? card.agentId }), !navigation)}{!shown.newAgentId && <Text style={{ color: c.statusWarning, fontSize: 12 }}>新会话 ID 未知，请在原生界面核对创建状态，不会自动重发。</Text>}{recoveryActions(shown).map(a => <View key={a}>{linkAction(a === "register_lineage" ? "补登记血缘" : "重试发送首条任务", () => { void recover(a); }, busy)}</View>)}</View>}
+    {shown && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>{t("phaseLabel", { phase: shown.phase })}</Text>{!!shown.errorMessage && <Text style={{ color: c.statusWarning, fontSize: 12 }}>{shown.errorMessage}</Text>}{linkAction(t("checkNativeSession"), () => navigation?.openAgent({ agentId: shown.newAgentId ?? card.agentId }), !navigation)}{!shown.newAgentId && <Text style={{ color: c.statusWarning, fontSize: 12 }}>{t("unknownNewAgent")}</Text>}{recoveryActions(shown).map(a => <View key={a}>{linkAction(a === "register_lineage" ? t("registerLineage") : t("retryFirstPrompt"), () => { void recover(a); }, busy)}</View>)}</View>}
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
-      <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>⌘↵ 发送</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="发送分支" disabled={!canSend} onPress={() => { void submit(); }} style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: canSend ? c.accent : c.surface0, borderWidth: canSend ? 0 : 1, borderColor: c.border, opacity: busy ? 0.55 : 1 }}>
-        <Text style={{ color: canSend ? c.surface0 : c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{busy ? "创建中…" : "创建分支 ↑"}</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{t("shortcutSendHint")}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("sendBranch")} disabled={!canSend} onPress={() => { void submit(); }} style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: canSend ? c.accent : c.surface0, borderWidth: canSend ? 0 : 1, borderColor: c.border, opacity: busy ? 0.55 : 1 }}>
+        <Text style={{ color: canSend ? c.surface0 : c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{busy ? t("creatingBranch") : t("createBranchBtn")}</Text>
       </Pressable>
     </View>
   </View>;
 }
 
 function InlineFollowUpCard({ workspaceId, card, position, drafts, settings, theme, navigation, onClose, onChanged, onHeight }: Props) {
+  const { t } = useThreadMapT();
   const send = useRpc(sendFollowUpRpc), c = theme.colors;
   const [text, setText] = useState(() => drafts.getFollowUpDraft(card.agentId));
   const [busy, setBusy] = useState(() => drafts.isSending(card.agentId));
@@ -267,8 +270,8 @@ function InlineFollowUpCard({ workspaceId, card, position, drafts, settings, the
     setMessage("");
     const result = await sendInlineFollowUp(drafts, workspaceId, card.agentId, send);
     if (result === "accepted") { onChanged(); onClose(); }
-    else if (result === "rejected_running") setMessage("当前会话正在运行中，请稍候或去原生会话查看");
-    else if (result === "ambiguous") setMessage("发送状态不明确，请去原生会话核对，不会自动重发。");
+    else if (result === "rejected_running") setMessage(t("followUpRunning"));
+    else if (result === "ambiguous") setMessage(t("followUpAmbiguous"));
   }
   submitRef.current = () => { void submit(); };
   const linkAction = (label: string, onPress: () => void, disabled = false) => (
@@ -287,13 +290,13 @@ function InlineFollowUpCard({ workspaceId, card, position, drafts, settings, the
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
-        <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "700" }}>继续追问</Text>
+        <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "700" }}>{t("continueFollowUpTitle")}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="取消追问草稿" disabled={busy} onPress={onClose} style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: busy ? 0.4 : 1 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("cancelFollowUpDraft")} disabled={busy} onPress={onClose} style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: busy ? 0.4 : 1 }}>
         <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>✕</Text>
       </Pressable>
     </View>
-    <TextInput ref={input} autoFocus multiline value={text} editable={!busy} onChangeText={value => drafts.setFollowUpDraft(card.agentId, value)} placeholder="输入下一轮追问…" placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 10, fontSize: 13, lineHeight: 19, minHeight: 80, maxHeight: 260, padding: 10, ...webVerticalResizeStyle() }} />
+    <TextInput ref={input} autoFocus multiline value={text} editable={!busy} onChangeText={value => drafts.setFollowUpDraft(card.agentId, value)} placeholder={t("followUpPromptPlaceholder")} placeholderTextColor={c.foregroundMuted} style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 10, fontSize: 13, lineHeight: 19, minHeight: 80, maxHeight: 260, padding: 10, ...webVerticalResizeStyle() }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
       {mergedWords.map(word => (
         <View key={word} style={{ flexDirection: "row", alignItems: "center", borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
@@ -308,21 +311,21 @@ function InlineFollowUpCard({ workspaceId, card, position, drafts, settings, the
         </View>
       ))}
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => setAdding(!adding)} style={{ borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>+ 常用词</Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: 11.5 }}>{t("addQuickWord")}</Text>
       </Pressable>
     </View>
     {adding && (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <TextInput value={newWord} onChangeText={setNewWord} placeholder="输入新常用词" placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, fontSize: 12, paddingHorizontal: 8, paddingVertical: 5 }} />
-        {linkAction("添加", () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim() || busy)}
-        {linkAction("取消", () => { setNewWord(""); setAdding(false); })}
+        <TextInput value={newWord} onChangeText={setNewWord} placeholder={t("newQuickWordPlaceholder")} placeholderTextColor={c.foregroundMuted} style={{ flex: 1, color: c.foreground, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, fontSize: 12, paddingHorizontal: 8, paddingVertical: 5 }} />
+        {linkAction(t("add"), () => { drafts.addQuickWord(newWord); setNewWord(""); setAdding(false); }, !newWord.trim() || busy)}
+        {linkAction(t("cancel"), () => { setNewWord(""); setAdding(false); })}
       </View>
     )}
-    {!!message && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>{message}</Text>{navigation && linkAction("去原生会话查看", () => navigation.openAgent({ agentId: card.agentId }))}</View>}
+    {!!message && <View style={{ gap: 4, backgroundColor: c.surface0, borderRadius: 8, padding: 8 }}><Text style={{ color: c.statusWarning, fontSize: 12 }}>{message}</Text>{navigation && linkAction(t("viewInNative"), () => navigation.openAgent({ agentId: card.agentId }))}</View>}
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
-      <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>⌘↵ 发送</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="发送追问" disabled={!canSend} onPress={() => { void submit(); }} style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: canSend ? c.accent : c.surface0, borderWidth: canSend ? 0 : 1, borderColor: c.border, opacity: busy ? 0.55 : 1 }}>
-        <Text style={{ color: canSend ? c.surface0 : c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{busy ? "发送中…" : "发送追问 ↑"}</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{t("shortcutSendHint")}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("sendFollowUp")} disabled={!canSend} onPress={() => { void submit(); }} style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8, backgroundColor: canSend ? c.accent : c.surface0, borderWidth: canSend ? 0 : 1, borderColor: c.border, opacity: busy ? 0.55 : 1 }}>
+        <Text style={{ color: canSend ? c.surface0 : c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{busy ? t("sending") : t("sendFollowUpBtn")}</Text>
       </Pressable>
     </View>
   </View>;

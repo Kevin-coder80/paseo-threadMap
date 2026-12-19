@@ -31,18 +31,31 @@ function setup() {
 const edge=(kind,a,b)=>({kind,fromCardId:a,toCardId:b,fromAgentId:a,toAgentId:b});
 
 test('plain wheel does not zoom canvas; ctrl/meta wheel zooms anchored at pointer and respects scroll containers',()=>{
-  const {viewport,world}=setup(), changes=[];const c=mountInfiniteCanvas({current:viewport},{current:world},{onCameraChange:x=>changes.push(x)},{camera:{x:10,y:20,zoom:1}});
+  const {viewport,world}=setup(), changes=[];const c=mountInfiniteCanvas({current:viewport},{current:world},{onCameraChange:x=>changes.push(x)},{camera:{x:10,y:20,zoom:1},wheelDebounceMs:0});
   const svg=viewport.firstChild, group=svg.firstChild;
   assert.equal(svg.style.width,'100%'); assert.equal(svg.style.height,'100%'); assert.equal(svg.style.pointerEvents,'none'); assert.equal(svg.style.transform,undefined); assert.equal(group.tagName,'g'); assert.equal(group.attrs.transform,'translate(10 20) scale(1)');
   const plain=viewport.emit('wheel',{clientX:300,clientY:150,deltaY:-100}); assert.equal(plain.prevented,undefined); assert.equal(changes.length,0);
   const e=viewport.emit('wheel',{clientX:300,clientY:150,deltaY:-100,ctrlKey:true}); const z=changes.at(-1);
-  assert.ok(e.prevented); assert.ok(Math.abs((200-z.x)/z.zoom-190)<1e-9); assert.ok(Math.abs((100-z.y)/z.zoom-80)<1e-9); assert.equal(group.attrs.transform,`translate(${z.x} ${z.y}) scale(${z.zoom})`); assert.equal(world.style.transform,`translate3d(${z.x}px, ${z.y}px, 0) scale(${z.zoom})`);
-  viewport.emit('wheel',{deltaY:-100000,metaKey:true}); assert.equal(changes.at(-1).zoom,2);
-  viewport.emit('wheel',{deltaY:100000,ctrlKey:true}); assert.equal(changes.at(-1).zoom,0.2);
+  assert.ok(e.prevented); assert.ok(z.zoom>1&&z.zoom<1.12); assert.ok(Math.abs((200-z.x)/z.zoom-190)<1e-9); assert.ok(Math.abs((100-z.y)/z.zoom-80)<1e-9); assert.equal(group.attrs.transform,`translate(${z.x} ${z.y}) scale(${z.zoom})`); assert.equal(world.style.transform,`translate3d(${z.x}px, ${z.y}px, 0) scale(${z.zoom})`);
+  for (let i=0;i<20;i++) viewport.emit('wheel',{deltaY:-100000,metaKey:true}); assert.equal(changes.at(-1).zoom,2);
+  for (let i=0;i<40;i++) viewport.emit('wheel',{deltaY:100000,ctrlKey:true}); assert.equal(changes.at(-1).zoom,0.2);
   const scroll=new Node('DIV',viewport.ownerDocument); scroll.setAttribute('data-threadmap-scroll','true');scroll.clientHeight=100;scroll.scrollHeight=400;scroll.scrollTop=20;world.appendChild(scroll);
   assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,undefined);
-  scroll.scrollTop=300;assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,true);
+  scroll.scrollTop=300;assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,undefined);
+  scroll.scrollHeight=100;assert.equal(viewport.emit('wheel',{target:scroll,deltaY:20,ctrlKey:true}).prevented,true);
   c.cleanup(); assert.equal(viewport.children.length,1); assert.equal(world.style.transform,undefined);
+});
+
+test('debounced wheel zoom updates DOM smoothly without snapping back on stale setCamera',()=>{
+  const {viewport,world}=setup(), changes=[];
+  const c=mountInfiniteCanvas({current:viewport},{current:world},{onCameraChange:x=>changes.push(x)},{camera:{x:0,y:0,zoom:1},wheelZoomMode:'direct',wheelDebounceMs:50});
+  viewport.emit('wheel',{clientX:200,clientY:150,deltaY:-100});
+  const afterWheel=world.style.transform;
+  assert.equal(changes.length,0);
+  c.setCamera({x:0,y:0,zoom:1});
+  assert.equal(world.style.transform,afterWheel);
+  c.cleanup();
+  assert.equal(changes.length,1);
 });
 
 test('path styles use theme and session-level anchors without guessing turn endpoints',()=>{
@@ -85,7 +98,13 @@ test('pointer routing, card drag scale and lifecycle cleanup',()=>{
   const text=new Node('DIV',viewport.ownerDocument);text.setAttribute('data-threadmap-selectable','true');world.appendChild(text);viewport.emit('pointerdown',{target:text});viewport.emit('pointermove',{clientX:20});assert.equal(changes.length,0);
   const handle=new Node('DIV',viewport.ownerDocument);handle.setAttribute('data-threadmap-drag-handle','a');world.appendChild(handle);
   viewport.emit('pointerdown',{target:handle,clientX:10,clientY:10});viewport.emit('pointermove',{clientX:30,clientY:16});viewport.emit('pointerup');assert.deepEqual(moves,[['a',10,3]]);assert.deepEqual(ends,['a']);
-  viewport.emit('pointerdown',{target:viewport,clientX:5});viewport.emit('pointermove',{clientX:15});viewport.emit('pointerup');assert.equal(changes.at(-1).x,10);
+  viewport.emit('pointerdown',{target:viewport,clientX:5});
+  viewport.emit('pointermove',{clientX:15});
+  assert.equal(changes.length,0);
+  c.setCamera({x:0,y:0,zoom:2});
+  assert.equal(world.style.transform,'translate3d(10px, 0px, 0) scale(2)');
+  viewport.emit('pointerup');
+  assert.equal(changes.length,1);assert.equal(changes.at(-1).x,10);
   c.cleanup(); c.cleanup();assert.equal([...viewport.listeners.values()].reduce((n,s)=>n+s.size,0),0);assert.equal([...win.listeners.values()].reduce((n,s)=>n+s.size,0),0);
 });
 

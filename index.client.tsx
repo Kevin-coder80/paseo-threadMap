@@ -7,6 +7,7 @@ import { SettingsScreen } from "./client/components/SettingsScreen";
 import { registerComposerPills } from "./client/composerPills";
 import { bindSettingsOpener } from "./client/state/settingsOpener";
 import { setActiveThreadMapAgent } from "./client/state/activeAgentStore";
+import { threadMapMessages } from "./client/i18n";
 
 function InheritedContextNotice({ item, theme }: PluginTimelineItemProps<{ summary: string; includedTurns: number }>) {
   const c = theme.colors;
@@ -14,11 +15,13 @@ function InheritedContextNotice({ item, theme }: PluginTimelineItemProps<{ summa
 }
 
 export default function contribute(client: PluginClientContext) {
-  const settingsScreen = client.addSettingsScreen({ id: "threadmap-settings", title: "脉络图", icon: THREADMAP_ICON, Component: SettingsScreen });
+  const panelTitle = threadMapMessages.message("panelTitle");
+  const openCommandTitle = threadMapMessages.message("openCommandTitle");
+  const settingsScreen = client.addSettingsScreen({ id: "threadmap-settings", title: panelTitle, icon: THREADMAP_ICON, Component: SettingsScreen });
   bindSettingsOpener(() => client.openSettings("threadmap-settings"));
-  const panel = client.addWorkspacePanel({ id: "threadmap", title: "脉络图", icon: THREADMAP_ICON, locations: ["workspace", "explorer"], Component: ThreadMapPanel });
-  const command = client.addCommandCenterItem({ id: "open-threadmap", title: "打开脉络图", icon: THREADMAP_ICON, context: "agent", onSelect({ workspace, agent, openPanel }) { setActiveThreadMapAgent(workspace.id, agent.id); openPanel("threadmap"); } });
-  const pills = registerComposerPills(client);
+  const panel = client.addWorkspacePanel({ id: "threadmap", title: panelTitle, icon: THREADMAP_ICON, locations: ["workspace", "explorer"], Component: ThreadMapPanel });
+  const command = client.addCommandCenterItem({ id: "open-threadmap", title: openCommandTitle, icon: THREADMAP_ICON, context: "agent", onSelect({ workspace, agent, openPanel }) { setActiveThreadMapAgent(workspace.id, agent.id); openPanel("threadmap"); } });
+  const pills = registerComposerPills(client, panelTitle);
   let timeline: (() => void) | undefined;
   try {
     timeline = client.addTimelineRenderer({ kind: INHERITED_CONTEXT_KIND, version: 1, schema: InheritedContextSchema, Component: InheritedContextNotice });

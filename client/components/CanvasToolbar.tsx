@@ -1,6 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { useThreadMapT } from "../i18n";
 
 export type ToolbarSessionItem = { id: string; title: string; status?: string };
 type StatusBadge = { label: string; warn?: boolean; onPress?: () => void };
@@ -24,6 +25,7 @@ type Props = {
 };
 
 export function CanvasToolbar(p: Props) {
+  const { t } = useThreadMapT();
   const c = p.theme.colors;
   const [hovered, setHovered] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -51,20 +53,20 @@ export function CanvasToolbar(p: Props) {
 
   const sessions = p.sessions ?? [];
   const canSwitch = sessions.length > 1 && !!p.onSelectSession;
-  const titleText = p.activeSessionTitle?.trim() || "当前会话";
-  const countSuffix = typeof p.cardCount === "number" ? ` · ${p.cardCount} 张卡片` : "";
+  const titleText = p.activeSessionTitle?.trim() || t("currentSession");
+  const countSuffix = typeof p.cardCount === "number" ? t("cardCountSuffix", { count: p.cardCount }) : "";
 
   return (
     <View style={{ backgroundColor: c.surface1, borderBottomWidth: 1, borderColor: c.border, zIndex: 40 }}>
       <View style={{ padding: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-        {button("← 返回聊天", p.onBack)}
-        {button("整理", p.onArrange)}
-        {button("定位", p.onLocate)}
+        {button(t("backToChat"), p.onBack)}
+        {button(t("arrange"), p.onArrange)}
+        {button(t("locate"), p.onLocate)}
         {button("−", () => p.onZoom(-0.1), p.zoom <= 0.2)}
         {button(`${Math.round(p.zoom * 100)}%`, p.onReset)}
         {button("+", () => p.onZoom(0.1), p.zoom >= 2)}
-        {button(p.refreshing ? "刷新中…" : "刷新", p.onRefresh, p.refreshing)}
-        {p.onSettings && button("设置", p.onSettings)}
+        {button(p.refreshing ? t("refreshing") : t("refresh"), p.onRefresh, p.refreshing)}
+        {p.onSettings && button(t("settings"), p.onSettings)}
         <Pressable
           accessibilityRole="button"
           disabled={!canSwitch}
@@ -119,9 +121,9 @@ export function CanvasToolbar(p: Props) {
                   }}
                 >
                   <Text numberOfLines={1} style={{ flex: 1, color: active ? c.accent : c.foreground, fontSize: 12.5, fontWeight: active ? "700" : "500" }}>
-                    {active ? "✓ " : ""}{item.title || "未命名会话"}
+                    {active ? "✓ " : ""}{item.title || t("untitledSession")}
                   </Text>
-                  {item.status === "running" && <Text style={{ color: c.accent, fontSize: 11 }}>运行中</Text>}
+                  {item.status === "running" && <Text style={{ color: c.accent, fontSize: 11 }}>{t("running")}</Text>}
                 </Pressable>
               );
             })}

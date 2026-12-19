@@ -6,7 +6,7 @@
 A visual thread-map canvas plugin for Paseo Desktop · Overview, side-by-side streaming details, follow-ups, and cross-model context branching
 
 <p>
-  <img src="https://img.shields.io/badge/version-v1.0.0-D97706?style=flat-square" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/badge/version-v1.1.0-D97706?style=flat-square" alt="Version v1.1.0" />
   <img src="https://img.shields.io/badge/Paseo-%3E%3D0.18.2-0F766E?style=flat-square" alt="Paseo >= 0.18.2" />
   <img src="https://img.shields.io/badge/Platform-Desktop-2563EB?style=flat-square" alt="Platform Desktop" />
   <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />

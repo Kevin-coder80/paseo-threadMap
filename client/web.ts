@@ -76,7 +76,7 @@ export type CanvasCallbacks = {
   onViewportResize?: (size: { width: number; height: number }) => void;
 };
 export type WheelZoomMode = "modifier" | "direct";
-export type CanvasOptions = { camera?: CameraState; colors?: CanvasColors; sessionPositions?: Readonly<Record<string, CardPosition>>; wheelZoomMode?: WheelZoomMode };
+export type CanvasOptions = { camera?: CameraState; colors?: CanvasColors; sessionPositions?: Readonly<Record<string, CardPosition>>; wheelZoomMode?: WheelZoomMode; wheelDebounceMs?: number };
 type CardSize = { width: number; height: number };
 export type DraftBranchEdge = { fromCardId: string; toPos: CardPosition; toHeight?: number; fromOffsetY?: number; dashed: true };
 export type CanvasController = {
@@ -115,7 +115,9 @@ export function webVerticalResizeStyle(): ViewStyle {
 }
 
 function zoomAt(camera: CameraState, x: number, y: number, delta: number): CameraState {
-  const zoom = Math.max(0.2, Math.min(2, camera.zoom * Math.exp(-delta * 0.0015)));
+  // Soft-clamp each wheel tick so trackpad micro-scrolls stay fine-grained and mouse notches never jump abruptly.
+  const damped = Math.tanh(delta / 180) * 140;
+  const zoom = Math.max(0.2, Math.min(2, camera.zoom * Math.exp(-damped * 0.0008)));
   const ratio = zoom / camera.zoom;
   return { x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, zoom };
 }
@@ -135,10 +137,8 @@ function isEditable(node: WebNode | null): boolean {
 function isInteractive(node: WebNode): boolean {
   return node.tagName === "BUTTON" || node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT" || node.tagName === "A" || node.getAttribute?.("role") === "button" || node.isContentEditable === true;
 }
-function canScroll(node: WebNode, e: WebEvent): boolean {
-  const y = e.deltaY, x = e.deltaX;
-  return (y < 0 && node.scrollTop > 0) || (y > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) ||
-    (x < 0 && node.scrollLeft > 0) || (x > 0 && node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
+function hasScrollOverflow(node: WebNode): boolean {
+  return node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1;
 }
 
 export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: CanvasCallbacks = {}, options: CanvasOptions = {}): CanvasController {
@@ -157,7 +157,12 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   let wheelZoomMode: WheelZoomMode = options.wheelZoomMode ?? "modifier";
   let latestEdges: readonly GraphEdge[] = [], latestPositions: Readonly<Record<string, CardPosition>> = {}, latestSize: CardSize = { width: DEFAULT_CARD_WIDTH, height: DEFAULT_CARD_HEIGHT }, latestDraft: DraftBranchEdge | undefined;
   let disposed = false, space = false, composing = false;
-  let drag: { pointerId: number; x: number; y: number; cardId?: string } | null = null;
+  let drag: { pointerId: number; x: number; y: number; cardId?: string; moved?: boolean } | null = null;
+  const wheelDebounceMs = options.wheelDebounceMs ?? 100;
+  let wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushWheel = () => {
+    if (wheelTimer !== null) { clearTimeout(wheelTimer); wheelTimer = null; callbacks.onCameraChange?.({ ...camera }); }
+  };
   const applyCamera = () => {
     const transform = `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`;
     world.style.transformOrigin = "0 0"; world.style.transform = transform;
@@ -193,12 +198,18 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   };
   const wheel: Listener = e => {
     if (wheelZoomMode === "modifier" && !e.ctrlKey && !e.metaKey) return;
-    if (ancestors(e.target, viewport).some(n => n.getAttribute?.("data-threadmap-scroll") === "true" && canScroll(n, e))) return;
+    if (ancestors(e.target, viewport).some(n => n.getAttribute?.("data-threadmap-scroll") === "true" && hasScrollOverflow(n))) return;
     e.preventDefault();
     const rect = viewport.getBoundingClientRect();
     const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1);
     camera = zoomAt(camera, e.clientX - rect.left, e.clientY - rect.top, delta);
-    applyCamera(); callbacks.onCameraChange?.({ ...camera });
+    applyCamera();
+    if (wheelDebounceMs <= 0) {
+      callbacks.onCameraChange?.({ ...camera });
+    } else {
+      if (wheelTimer !== null) clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => { wheelTimer = null; if (!disposed) callbacks.onCameraChange?.({ ...camera }); }, wheelDebounceMs);
+    }
   };
   const down: Listener = e => {
     if (drag || (e.button !== 0 && e.button !== 1)) return;
@@ -217,8 +228,10 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   const move: Listener = e => {
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (dx === 0 && dy === 0) return;
+    drag.moved = true;
     if (drag.cardId) callbacks.onCardDrag?.(drag.cardId, dx / camera.zoom, dy / camera.zoom);
-    else { camera = { ...camera, x: camera.x + dx, y: camera.y + dy }; applyCamera(); callbacks.onCameraChange?.({ ...camera }); }
+    else { camera = { ...camera, x: camera.x + dx, y: camera.y + dy }; applyCamera(); }
   };
   const finish = () => {
     if (!drag) return;
@@ -226,6 +239,7 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
     viewport.style.cursor = previousCursor ?? "";
     if (viewport.hasPointerCapture?.(ended.pointerId)) viewport.releasePointerCapture?.(ended.pointerId);
     if (ended.cardId) callbacks.onCardDragEnd?.(ended.cardId);
+    else if (ended.moved) callbacks.onCameraChange?.({ ...camera });
   };
   const up: Listener = e => { if (drag?.pointerId === e.pointerId) finish(); };
   const keydown: Listener = e => { if (e.key === " " && !e.isComposing && e.keyCode !== 229 && !composing && !isEditable(e.target)) space = true; };
@@ -242,13 +256,19 @@ export function mountInfiniteCanvas(viewportRef: Ref, worldRef: Ref, callbacks: 
   const observer = window.ResizeObserver ? new window.ResizeObserver(resize) : null;
   observer?.observe(viewport); applyCamera(); resize();
   return {
-    setCamera(next) { if (!disposed) { camera = { ...next, zoom: Math.max(0.2, Math.min(2, next.zoom)) }; applyCamera(); } },
+    setCamera(next) {
+      if (disposed || (drag && !drag.cardId) || wheelTimer !== null) return;
+      const zoom = Math.max(0.2, Math.min(2, next.zoom));
+      if (camera.x === next.x && camera.y === next.y && camera.zoom === zoom) return;
+      camera = { x: next.x, y: next.y, zoom };
+      applyCamera();
+    },
     renderEdges(edges, positions, cardSize, draftEdge) { if (!disposed) { latestEdges = edges; latestPositions = positions; latestSize = cardSize; latestDraft = draftEdge; paint(); } },
     setTheme(next) { if (!disposed) { colors = next; paint(); } },
     setWheelZoomMode(mode) { if (!disposed) wheelZoomMode = mode; },
     getViewportSize() { return disposed ? { width: 0, height: 0 } : size(); },
     cleanup() {
-      if (disposed) return; finish(); disposed = true; observer?.disconnect();
+      if (disposed) return; finish(); flushWheel(); disposed = true; observer?.disconnect();
       viewport.removeEventListener("wheel", wheel, { passive: false }); viewport.removeEventListener("pointerdown", down); viewport.removeEventListener("pointermove", move);
       viewport.removeEventListener("pointerup", up); viewport.removeEventListener("pointercancel", up); viewport.removeEventListener("lostpointercapture", up);
       window.removeEventListener("keydown", keydown); window.removeEventListener("keyup", keyup); window.removeEventListener("blur", blur);
